@@ -62,14 +62,14 @@ for (const file of ['card-main.js', 'card-preload.js', 'card-renderer.js', 'card
 }
 
 const renderer = readFileSync(path.join(root, 'runtime/electron-helper/card-renderer.js'), 'utf8');
-check('默认点击穿透', renderer.includes('setIgnoreMouseEvents') === false && renderer.includes('refreshInteractive'));
-check('渲染端切换穿透', renderer.includes('[data-hit]'));
+check('渲染端不做穿透切换', renderer.includes('setIgnoreMouseEvents') === false);
+check('拖动/缩放用 pointer capture', renderer.includes('setPointerCapture') && renderer.includes('releasePointerCapture'));
 check('工具行前缀', renderer.includes('工具调用 ·'));
 check('思考行前缀', renderer.includes('思考 ·'));
 check('授权按钮文案', renderer.includes('去 DSH 处理') && !renderer.includes('查看请求'));
 
 const cardJs = readFileSync(path.join(root, 'runtime/electron-helper/main/card.js'), 'utf8');
-check('卡片窗口默认单击穿透 + 轮询切换', cardJs.includes('setIgnoreMouseEvents(true, { forward: true })') && cardJs.includes('startHitTest'));
+check('窗口保持可交互', cardJs.includes('setIgnoreMouseEvents(false)') && !cardJs.includes('setIgnoreMouseEvents(!inside'));
 check('全屏隐藏逻辑', cardJs.includes('!fullscreen'));
 
 const watcher = readFileSync(path.join(root, 'runtime/electron-helper/main/watch-desktop.ps1'), 'utf8');

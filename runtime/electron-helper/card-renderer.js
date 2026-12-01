@@ -1096,6 +1096,7 @@ document.addEventListener(
     const edge = edgeAtViewport(event.clientX, event.clientY);
     if (edge) {
       resizeEdge = edge;
+      try { document.documentElement.setPointerCapture(event.pointerId); } catch (e) {}
       interactiveOn = true;
       if (typeof bridge.setInteractive === 'function') bridge.setInteractive(true);
       if (typeof bridge.cardResizeStart === 'function') bridge.cardResizeStart(edge, event.screenX, event.screenY);
@@ -1104,6 +1105,7 @@ document.addEventListener(
     }
     if (!dragZone(event.target)) return;
     dragActive = true;
+    try { document.documentElement.setPointerCapture(event.pointerId); } catch (e) {}
     interactiveOn = true;
     if (typeof bridge.setInteractive === 'function') bridge.setInteractive(true);
     if (typeof bridge.cardDragStart === 'function') bridge.cardDragStart(event.screenX, event.screenY);
@@ -1124,8 +1126,18 @@ function stopDrag() {
   dragActive = false;
   if (typeof bridge.cardDragEnd === 'function') bridge.cardDragEnd();
 }
-window.addEventListener('pointerup', () => { stopResize(); stopDrag(); }, true);
-window.addEventListener('pointercancel', () => { stopResize(); stopDrag(); }, true);
+window.addEventListener(
+  'pointerup',
+  (event) => {
+    try { document.documentElement.releasePointerCapture(event.pointerId); } catch (e) {}
+    stopResize();
+    stopDrag();
+  },
+  true,
+);
+// 窗口在指针下被 setBounds 改尺寸时 Chromium 可能发 pointercancel；这里不中断，
+// 只等 pointerup（已做 pointer capture），否则缩放/拖动只能走几像素。
+window.addEventListener('pointercancel', () => {}, true);
 window.addEventListener('blur', () => { stopResize(); stopDrag(); }, true);
 document.addEventListener(
   'pointerleave',

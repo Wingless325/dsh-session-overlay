@@ -226,8 +226,8 @@ function createCardWindows() {
     win.once('ready-to-show', () => {
       ready = true;
       adoptActualSize();
-      win.setIgnoreMouseEvents(true, { forward: true });
-      startHitTest();
+      // 关闭光标穿透：窗口始终接收鼠标，拖动/缩放/按钮在任何位置都能用。
+      win.setIgnoreMouseEvents(false);
       updateVisibility();
     });
     const scheduleSave = () => {
@@ -366,33 +366,9 @@ function createCardWindows() {
     saveBounds();
   }
 
-  // 由主进程轮询光标位置来决定穿透：渲染端在 setIgnoreMouseEvents(true) 下
-  // 收不到 pointermove（forward 只转发移动消息，Chromium 不派发 pointer 事件），
-  // 所以不能依赖页面 JS 的 hit-test 来解除穿透。
-  let hitTimer;
-  function syncHitTest() {
-    if (!win || win.isDestroyed() || !ready) return;
-    if (!win.isVisible()) return;
-    const bounds = win.getBounds();
-    const cursor = screen.getCursorScreenPoint();
-    const inside =
-      cursor.x >= bounds.x &&
-      cursor.y >= bounds.y &&
-      cursor.x < bounds.x + bounds.width &&
-      cursor.y < bounds.y + bounds.height;
-    win.setIgnoreMouseEvents(!inside, { forward: true });
-  }
-
-  function startHitTest() {
-    if (hitTimer) clearInterval(hitTimer);
-    hitTimer = setInterval(syncHitTest, 80);
-  }
-
-  function setInteractive(next) {
-    const value = Boolean(next);
-    if (value === interactive) return;
-    interactive = value;
-    if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(!value, { forward: true });
+  // 不再做点击穿透：窗口始终接收鼠标（用户要求拖动/缩放随时可用）。
+  function setInteractive() {
+    if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
   }
 
   function setFullscreen(next) {
@@ -431,8 +407,6 @@ function createCardWindows() {
   }
 
   function destroy() {
-    if (hitTimer) clearInterval(hitTimer);
-    hitTimer = undefined;
     screen.removeListener('display-metrics-changed', keepInWorkArea);
     screen.removeListener('display-removed', keepInWorkArea);
     saveBounds();
