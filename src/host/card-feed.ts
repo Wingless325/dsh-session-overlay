@@ -17,6 +17,7 @@ type CardEvent = { type: string; seq?: number; time?: number; data?: Record<stri
 const DISPLAY_LIMIT = 32_000;
 const EVENT_LIMIT = 500;
 const FRAME_LIMIT = 240;
+const CONVERSATION_LIMIT = 60;
 const EVENT_TYPES = new Set([
   'turn/start',
   'turn/end',
@@ -217,8 +218,15 @@ function reduceEvents(events: readonly CardEvent[]) {
         break;
     }
   }
+  // 过程帧按窗口裁剪，但用户消息/助手回复额外保留，避免“会话看起来不完整”。
+  const tail = frames.slice(-FRAME_LIMIT);
+  const tailIds = new Set(tail.map((frame) => frame.id));
+  const keepConversation = frames
+    .filter((frame) => (frame.kind === 'user' || frame.kind === 'assistant') && !tailIds.has(frame.id))
+    .slice(-CONVERSATION_LIMIT);
+  const keepIds = new Set([...tailIds, ...keepConversation.map((frame) => frame.id)]);
   return {
-    frames: frames.slice(-FRAME_LIMIT),
+    frames: frames.filter((frame) => keepIds.has(frame.id)),
     phase,
     approvals: [...approvals.values()],
     lastUser,
