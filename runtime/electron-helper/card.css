@@ -204,6 +204,14 @@ button,
 .frame.assistant {
   padding: 0 2px;
 }
+.frame.question {
+  border-left: 3px solid var(--accent, #4a9eff);
+  background: color-mix(in srgb, var(--accent, #4a9eff) 10%, transparent);
+  padding: 8px 12px;
+}
+.frame.question .frame-label {
+  color: var(--accent, #4a9eff);
+}
 .frame-label {
   display: block;
   color: var(--secondary);

@@ -1,7 +1,7 @@
 import { sessionIdOf, shouldNotifySession } from './notify-events.ts';
 import type { HostContext } from './plugin/context.ts';
 
-export type CardFrameKind = 'user' | 'assistant' | 'reasoning' | 'tool' | 'approval';
+export type CardFrameKind = 'user' | 'assistant' | 'reasoning' | 'tool' | 'question' | 'approval';
 export type CardPhase = 'idle' | 'thinking' | 'working' | 'replying' | 'waiting' | 'done' | 'error';
 export type CardFrame = { id: string; kind: CardFrameKind; text: string; ok?: boolean };
 export type CardApproval = { id: string; label: string; toolName?: string; callId?: string; reason?: string };
@@ -55,6 +55,34 @@ function toolDescription(raw: unknown): string {
   if (!text) return '';
   const chars = Array.from(text);
   return chars.length > TOOL_DESC_LIMIT ? chars.slice(0, TOOL_DESC_LIMIT).join('') + '…' : text;
+}
+
+const QUESTION_TOOLS = new Set(['ask_user_question', 'request_user_input']);
+
+/** 把 ask_user_question 的参数折成一行提示：问题本体 + 可选答案。 */
+function questionText(raw: unknown): string {
+  let args: unknown = raw;
+  if (typeof raw === 'string') {
+    try { args = JSON.parse(raw); } catch { return ''; }
+  }
+  const questions = (args as { questions?: unknown } | undefined)?.questions;
+  if (!Array.isArray(questions) || questions.length === 0) return '';
+  const first = questions[0] as { question?: unknown; header?: unknown; options?: unknown } | undefined;
+  const title =
+    typeof first?.question === 'string'
+      ? first.question
+      : typeof first?.header === 'string'
+        ? first.header
+        : '';
+  const more = questions.length > 1 ? '（共 ' + questions.length + ' 问）' : '';
+  const labels = Array.isArray(first?.options)
+    ? (first.options as { label?: unknown }[])
+        .map((option) => (typeof option?.label === 'string' ? option.label : ''))
+        .filter(Boolean)
+        .slice(0, 4)
+    : [];
+  const text = (title.replace(/\s+/g, ' ').trim() + more + (labels.length ? ' · ' + labels.join(' / ') : '')).trim();
+  return text.slice(0, DISPLAY_LIMIT);
 }
 
 function toolLineText(data: Record<string, unknown> | undefined): string {
@@ -157,8 +185,16 @@ function reduceEvents(events: readonly CardEvent[]) {
         break;
       }
       case 'tool/call': {
+        const callId = data.toolCallId ?? data.callId ?? data.id;
+        const toolName = typeof data.name === 'string' ? data.name : '';
+        if (QUESTION_TOOLS.has(toolName)) {
+          const frame = push('question', questionText(data.arguments) || '需要你回答一个问题');
+          pendingTools.set(callId, frame);
+          phase = 'waiting';
+          break;
+        }
         const frame = push('tool', toolLineText(data));
-        pendingTools.set(data.toolCallId ?? data.callId ?? data.id, frame);
+        pendingTools.set(callId, frame);
         phase = 'working';
         break;
       }

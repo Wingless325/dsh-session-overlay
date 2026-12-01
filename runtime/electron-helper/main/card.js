@@ -211,7 +211,7 @@ function createCardWindows() {
     listOpen = false;
     const bounds = clampToWorkArea(
       remembered ?? {
-        x: area.x + area.width - COMPACT_WIDTH - 24,
+        x: area.x + 24,
         y: area.y + area.height - COMPACT_HEIGHT - 24,
         width: COMPACT_WIDTH,
         height: COMPACT_HEIGHT,

@@ -62,6 +62,7 @@ for (const file of ['card-main.js', 'card-preload.js', 'card-renderer.js', 'card
 }
 
 const renderer = readFileSync(path.join(root, 'runtime/electron-helper/card-renderer.js'), 'utf8');
+const feed = readFileSync(path.join(root, 'src/host/card-feed.ts'), 'utf8');
 check('渲染端不做穿透切换', renderer.includes('setIgnoreMouseEvents') === false);
 check('拖动/缩放用 pointer capture', renderer.includes('setPointerCapture') && renderer.includes('releasePointerCapture'));
 check('工具行前缀', renderer.includes('工具调用 ·'));
@@ -82,6 +83,9 @@ const css = readFileSync(path.join(root, 'runtime/electron-helper/card.css'), 'u
 check('拖动 IPC 已接线', preload.includes('cardDragStart') && mainJs.includes('dsh-card:drag-start') && typeof cardJs === 'string' && cardJs.includes('function startDrag('));
 check('渲染端自定义拖动', renderer.includes('dragZone') && renderer.includes('cardDragStart'));
 check('不再使用 app-region 拖动', !css.includes('-webkit-app-region: drag'));
+check('问题调用折成 question 帧', feed.includes('QUESTION_TOOLS') && feed.includes("push('question'"));
+check('渲染端显示问题行', renderer.includes("frame.kind === 'question'"));
+check('默认位置在左下、避开宠物右下', cardJs.includes('x: area.x + 24,'));
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} 项失败：`);

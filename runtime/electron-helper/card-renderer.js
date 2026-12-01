@@ -35,7 +35,7 @@ const phases = {
   thinking: '思考中',
   working: '处理中',
   replying: '正在回复',
-  waiting: '等待授权',
+  waiting: '等待处理',
   done: '已完成',
   error: '运行出错',
 };
@@ -430,6 +430,9 @@ function updateFrame(entry, frame) {
     const content = node('div', 'markdown');
     renderCardMarkdown(content, frame.text);
     entry.replaceChildren(node('span', 'frame-label', 'DeepSeek'), content);
+  } else if (frame.kind === 'question') {
+    entry.classList.add('question');
+    entry.replaceChildren(node('span', 'frame-label', '问'), node('p', '', frame.text));
   } else {
     const text = node('p', '', frame.text);
     if (frame.kind === 'user') entry.replaceChildren(node('span', 'frame-label', '你'), text);
