@@ -125,8 +125,8 @@ function reduceEvents(events: readonly CardEvent[]) {
       case 'user/message': {
         const message = data.message ?? data;
         const source = (message as { source?: { kind?: string } }).source;
-        // 浮窗自己发出的消息来源不是 user，但同样属于用户输入，需要显示。
-        if (source && source.kind !== 'user' && !event.local) break;
+        // 只跳过目标续跑（goal）这类系统注入；用户从主窗口/浮窗发的消息都要显示。
+        if (source && source.kind === 'goal') break;
         const requestId = requestIdOf(message);
         if (requestId) submissions.set(requestId, 'started');
         const text = messageText(message, 'text');
