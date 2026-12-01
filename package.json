@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-overlay",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "DSH 会话浮窗：最小化缩成进度条；展开显示思考、分析、写入、工具调用、授权与子代理，并可直接发消息。基于 dsh-pet 的代码改造，其宠物功能一概未用。",
   "keywords": [
     "dsh",
