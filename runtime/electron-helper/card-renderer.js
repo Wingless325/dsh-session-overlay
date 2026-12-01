@@ -360,8 +360,8 @@ function toolLine(frame, withPrefix) {
 function displayFrames(frames, stream, subagents) {
   const display = [];
   for (const frame of frames) {
-    // 只展示过程：思考 / 工具调用 / 授权 / 子代理；不展示用户与助手的聊天正文。
-    if (frame.kind === 'user' || frame.kind === 'assistant') continue;
+    // 过程 + 对话都展示：用户消息、助手回复是会话上下文，缺了会显得不完整。
+    if (!frame.text && frame.kind !== 'tools') continue;
     const previous = display[display.length - 1];
     if (frame.kind === 'tool' && frame.ok !== false) {
       if (previous?.kind === 'tools') previous.tools.push(frame);
