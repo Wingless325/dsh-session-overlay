@@ -226,9 +226,15 @@ function createCardWindows() {
 
   // 自定义拖动：由渲染端用 pointer + 屏幕坐标驱动，避免 -webkit-app-region
   // 在透明置顶窗 + setIgnoreMouseEvents 组合下失效。
+  let dragResizable = false;
+
   function startDrag(pointerX, pointerY) {
     if (!win || win.isDestroyed()) return false;
     const bounds = win.getBounds();
+    // Windows 上透明无框 + resizable:false 的窗口可能拒绝程序化 setBounds，
+    // 拖动期间临时放开 resizable，结束后恢复。
+    dragResizable = win.isResizable();
+    if (!dragResizable) win.setResizable(true);
     dragging = { pointerX, pointerY, x: bounds.x, y: bounds.y };
     return true;
   }
@@ -247,13 +253,20 @@ function createCardWindows() {
       area,
       expanded,
     );
-    win.setBounds(next);
+    applyingBounds = true;
+    try {
+      win.setBounds(next);
+    } finally {
+      applyingBounds = false;
+    }
     return true;
   }
 
   function endDrag() {
     if (!dragging) return;
     dragging = undefined;
+    if (win && !win.isDestroyed() && !dragResizable) win.setResizable(false);
+    dragResizable = false;
     saveBounds();
   }
 
