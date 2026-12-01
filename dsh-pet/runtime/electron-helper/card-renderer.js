@@ -308,6 +308,7 @@ function showEmpty(text) {
 }
 
 function renderSessions() {
+  if (!sessionsNode) return;
   const focused = document.activeElement?.dataset;
   const list = document.createDocumentFragment();
   for (const session of sessions) {
@@ -359,6 +360,8 @@ function toolLine(frame, withPrefix) {
 function displayFrames(frames, stream, subagents) {
   const display = [];
   for (const frame of frames) {
+    // 只展示过程：思考 / 工具调用 / 授权 / 子代理；不展示用户与助手的聊天正文。
+    if (frame.kind === 'user' || frame.kind === 'assistant') continue;
     const previous = display[display.length - 1];
     if (frame.kind === 'tool' && frame.ok !== false) {
       if (previous?.kind === 'tools') previous.tools.push(frame);
@@ -366,7 +369,6 @@ function displayFrames(frames, stream, subagents) {
     } else display.push(frame);
   }
   if (subagents.length) display.push({ id: 'subagents', kind: 'subagents', subagents });
-  if (stream?.text) display.push({ id: stream.id + ':stream', kind: 'assistant', text: stream.text });
   return display;
 }
 
@@ -521,7 +523,7 @@ function dismissTab(id) {
     // Closing a tab should not redirect an unsent message to a different session.
     selectSession('');
     if (following) {
-      Array.from(sessionsNode.querySelectorAll('[data-session]'))
+      Array.from(sessionsNode?.querySelectorAll('[data-session]') ?? [])
         .find((tab) => tab.dataset.session === following.id)
         ?.focus({ preventScroll: true });
     }
@@ -870,7 +872,7 @@ function selectSession(id) {
   showEmpty(id ? '正在读取会话…' : '请选择一条会话继续。');
   updateComposer();
   renderSessions();
-  sessionsNode.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  sessionsNode?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   restart();
 }
 
@@ -953,7 +955,7 @@ function visibility(next) {
   restart();
 }
 
-sessionsNode.addEventListener('click', (event) => {
+sessionsNode?.addEventListener('click', (event) => {
   const close = event.target.closest('[data-dismiss-session]');
   if (close) {
     dismissTab(close.dataset.dismissSession);
@@ -964,10 +966,10 @@ sessionsNode.addEventListener('click', (event) => {
   manualSelection = true;
   selectSession(target.dataset.session);
 });
-sessionsNode.addEventListener(
+sessionsNode?.addEventListener(
   'wheel',
   (event) => {
-    if (!event.deltaX && sessionsNode.scrollWidth > sessionsNode.clientWidth) {
+    if (!event.deltaX && sessionsNode && sessionsNode.scrollWidth > sessionsNode.clientWidth) {
       event.preventDefault();
       sessionsNode.scrollLeft += event.deltaY;
     }
