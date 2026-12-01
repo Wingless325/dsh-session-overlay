@@ -193,7 +193,8 @@ function createCardWindows() {
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.once('ready-to-show', () => {
       ready = true;
-      win.setIgnoreMouseEvents(!interactive, { forward: true });
+      win.setIgnoreMouseEvents(true, { forward: true });
+      startHitTest();
       updateVisibility();
     });
     const scheduleSave = () => {
@@ -270,6 +271,28 @@ function createCardWindows() {
     saveBounds();
   }
 
+  // 由主进程轮询光标位置来决定穿透：渲染端在 setIgnoreMouseEvents(true) 下
+  // 收不到 pointermove（forward 只转发移动消息，Chromium 不派发 pointer 事件），
+  // 所以不能依赖页面 JS 的 hit-test 来解除穿透。
+  let hitTimer;
+  function syncHitTest() {
+    if (!win || win.isDestroyed() || !ready) return;
+    if (!win.isVisible()) return;
+    const bounds = win.getBounds();
+    const cursor = screen.getCursorScreenPoint();
+    const inside =
+      cursor.x >= bounds.x &&
+      cursor.y >= bounds.y &&
+      cursor.x < bounds.x + bounds.width &&
+      cursor.y < bounds.y + bounds.height;
+    win.setIgnoreMouseEvents(!inside, { forward: true });
+  }
+
+  function startHitTest() {
+    if (hitTimer) clearInterval(hitTimer);
+    hitTimer = setInterval(syncHitTest, 80);
+  }
+
   function setInteractive(next) {
     const value = Boolean(next);
     if (value === interactive) return;
@@ -304,6 +327,8 @@ function createCardWindows() {
   }
 
   function destroy() {
+    if (hitTimer) clearInterval(hitTimer);
+    hitTimer = undefined;
     screen.removeListener('display-metrics-changed', keepInWorkArea);
     screen.removeListener('display-removed', keepInWorkArea);
     saveBounds();
