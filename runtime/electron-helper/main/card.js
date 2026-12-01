@@ -4,10 +4,10 @@ const { app, BrowserWindow, screen } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULT_WIDTH = 740;
-const DEFAULT_HEIGHT = 500;
-const MIN_WIDTH = 440;
-const MIN_HEIGHT = 310;
+const DEFAULT_WIDTH = 880;
+const DEFAULT_HEIGHT = 460;
+const MIN_WIDTH = 620;
+const MIN_HEIGHT = 340;
 const COMPACT_WIDTH = 420;
 const COMPACT_HEIGHT = 94;
 const TASK_LIST_HEIGHT = 280;
