@@ -36,6 +36,7 @@ function createCardWindows() {
   let listOpen = false;
   let compactPosition;
   let expandedBounds;
+  let lastSize;
   let savedState;
   let applyingBounds = false;
   let interactive = false;
@@ -55,6 +56,7 @@ function createCardWindows() {
         bounds.height > 0;
       if (hasPosition(layout?.compact)) compactPosition = layout.compact;
       if (hasBounds(layout?.expanded)) expandedBounds = layout.expanded;
+      if (hasBounds(layout?.lastSize)) lastSize = { width: layout.lastSize.width, height: layout.lastSize.height };
       if (!compactPosition && hasBounds(layout)) {
         // The previous format stored a virtual full window with the same bottom and right edges.
         compactPosition = { x: layout.x + layout.width - COMPACT_WIDTH, y: layout.y + layout.height - COMPACT_HEIGHT };
@@ -70,13 +72,20 @@ function createCardWindows() {
     }
   }
 
+  function adoptActualSize() {
+    if (!win || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    lastSize = { width: bounds.width, height: bounds.height };
+  }
+
   function saveBounds() {
     clearTimeout(saveTimer);
     if (applyingBounds || !win || win.isDestroyed()) return;
     const bounds = win.getBounds();
+    lastSize = { width: bounds.width, height: bounds.height };
     if (expanded) expandedBounds = bounds;
     else if (!listOpen) compactPosition = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
-    const layout = JSON.stringify({ compact: compactPosition, expanded: expandedBounds });
+    const layout = JSON.stringify({ compact: compactPosition, expanded: expandedBounds, lastSize });
     if (savedState === layout) return;
     try {
       fs.writeFileSync(file, layout, 'utf8');
@@ -104,8 +113,8 @@ function createCardWindows() {
     if (!listOpen) saveBounds();
     const desired = {
       ...compactPosition,
-      width: compactPosition.width ?? COMPACT_WIDTH,
-      height: listOpen ? TASK_LIST_HEIGHT : compactPosition.height ?? COMPACT_HEIGHT,
+      width: lastSize?.width ?? compactPosition.width ?? COMPACT_WIDTH,
+      height: listOpen ? TASK_LIST_HEIGHT : (lastSize?.height ?? compactPosition.height ?? COMPACT_HEIGHT),
     };
     const area = screen.getDisplayMatching(desired).workArea;
     applyingBounds = true;
@@ -124,16 +133,18 @@ function createCardWindows() {
     saveBounds();
     const current = win.getBounds();
     const desired = next
-      ? (expandedBounds ?? {
-          x: current.x + current.width - DEFAULT_WIDTH,
-          y: current.y + current.height - DEFAULT_HEIGHT,
-          width: DEFAULT_WIDTH,
-          height: DEFAULT_HEIGHT,
-        })
+      ? {
+          ...(expandedBounds ?? {
+            x: current.x + current.width - DEFAULT_WIDTH,
+            y: current.y + current.height - DEFAULT_HEIGHT,
+          }),
+          width: lastSize?.width ?? expandedBounds?.width ?? DEFAULT_WIDTH,
+          height: lastSize?.height ?? expandedBounds?.height ?? DEFAULT_HEIGHT,
+        }
       : {
           ...compactPosition,
-          width: compactPosition.width ?? COMPACT_WIDTH,
-          height: compactPosition.height ?? COMPACT_HEIGHT,
+          width: lastSize?.width ?? compactPosition.width ?? COMPACT_WIDTH,
+          height: lastSize?.height ?? compactPosition.height ?? COMPACT_HEIGHT,
         };
     const area = screen.getDisplayMatching(desired).workArea;
     applyingBounds = true;
@@ -141,17 +152,10 @@ function createCardWindows() {
       expanded = next;
       win.setResizable(true);
       win.setMinimumSize(
-        Math.min(expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, area.width),
-        Math.min(expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT, area.height),
+        Math.min(COMPACT_MIN_WIDTH, area.width),
+        Math.min(COMPACT_MIN_HEIGHT, area.height),
       );
-      win.setBounds(
-        clampToWorkArea(
-          desired,
-          area,
-          expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
-          expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
-        ),
-      );
+      win.setBounds(clampToWorkArea(desired, area, COMPACT_MIN_WIDTH, COMPACT_MIN_HEIGHT));
     } finally {
       applyingBounds = false;
     }
@@ -177,8 +181,8 @@ function createCardWindows() {
     readLayout();
     const remembered = compactPosition && {
       ...compactPosition,
-      width: compactPosition.width ?? COMPACT_WIDTH,
-      height: compactPosition.height ?? COMPACT_HEIGHT,
+      width: lastSize?.width ?? compactPosition.width ?? COMPACT_WIDTH,
+      height: lastSize?.height ?? compactPosition.height ?? COMPACT_HEIGHT,
     };
     const area = (
       remembered ? screen.getDisplayMatching(remembered) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
@@ -221,6 +225,7 @@ function createCardWindows() {
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.once('ready-to-show', () => {
       ready = true;
+      adoptActualSize();
       win.setIgnoreMouseEvents(true, { forward: true });
       startHitTest();
       updateVisibility();
@@ -272,8 +277,8 @@ function createCardWindows() {
     const dx = pointerX - resizeStart.x;
     const dy = pointerY - resizeStart.y;
     const base = resizeStart.bounds;
-    const minWidth = expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH;
-    const minHeight = expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT;
+    const minWidth = COMPACT_MIN_WIDTH;
+    const minHeight = COMPACT_MIN_HEIGHT;
     let x = base.x;
     let y = base.y;
     let width = base.width;
