@@ -1,4 +1,4 @@
-# dsh-card-overlay
+# dsh-session-overlay
 
 DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 后缩成一条进度条，展开后能看到当前会话在做什么（思考、分析、写入、调用、授权、子代理），并直接发消息。**
 
@@ -20,10 +20,10 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 后缩成一条
 ## 安装
 
 ```bash
-dsh plugin --profile desktop add dsh-card-overlay
+dsh plugin --profile desktop add dsh-session-overlay
 ```
 
-装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-card-overlay`。
+装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
 要求：DSH `>=0.2.1-rc.3`、Node `>=22.12`、Windows（helper 依赖 PowerShell 与 Electron）。
 

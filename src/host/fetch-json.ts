@@ -3,7 +3,7 @@
  *
  * 天气与定位共用这里；余额那份自带 Bearer 头，不强行合并。
  * 始终成立：成功时返回已解析的 JSON 值；错误文案只带端点名与状态码，不带完整 URL 与响应体。
- * @module dsh-card-overlay/src/host/fetch-json
+ * @module dsh-session-overlay/src/host/fetch-json
  */
 
 /** 单次请求超时（ms）：境外接口冷启动实测 3~6s，留足余量。 */
@@ -80,7 +80,7 @@ async function fetchOnce(fetchImpl: typeof fetch, url: string, timeoutMs: number
   try {
     response = await fetchImpl(url, {
       signal,
-      headers: { 'user-agent': 'dsh-card-overlay' },
+      headers: { 'user-agent': 'dsh-session-overlay' },
     });
   } catch (e) {
     // AbortSignal.timeout 抛出的异常 name 是 TimeoutError；其余（断网、DNS）都算网络错误

@@ -4,7 +4,7 @@
  * 非 bridge（手动 start-desktop / 独立应用）退回 HTTP 直连。
  *
  * 回调地址与待应答表由本模块独占，调用方只问 callbackUrl()、只发 hostRequest()。
- * @module dsh-card-overlay/runtime/electron-helper/main/bridge
+ * @module dsh-session-overlay/runtime/electron-helper/main/bridge
  */
 
 const fsPromises = require('node:fs/promises');
@@ -56,7 +56,7 @@ function createBridge({ isBridge, prefix, origin, token }) {
     const server = http.createServer((req, res) => {
       if (req.method !== 'POST' || req.url !== '/respond') {
         res.writeHead(404, { 'content-type': 'text/plain' });
-        res.end('dsh-card-overlay: not found');
+        res.end('dsh-session-overlay: not found');
         return;
       }
       let raw = '';
@@ -68,28 +68,28 @@ function createBridge({ isBridge, prefix, origin, token }) {
           res.end('ok');
         } catch {
           res.writeHead(400, { 'content-type': 'text/plain' });
-          res.end('dsh-card-overlay: bad payload');
+          res.end('dsh-session-overlay: bad payload');
         }
       });
       req.on('error', () => {
         res.writeHead(400, { 'content-type': 'text/plain' });
-        res.end('dsh-card-overlay: bad payload');
+        res.end('dsh-session-overlay: bad payload');
       });
     });
     server.on('error', (e) => {
-      console.error('[dsh-card-overlay-desktop-helper] bridge callback server error:', String(e && e.message ? e.message : e));
+      console.error('[dsh-session-overlay-desktop-helper] bridge callback server error:', String(e && e.message ? e.message : e));
     });
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
       bridgeCallbackUrl = 'http://127.0.0.1:' + (addr && typeof addr === 'object' ? addr.port : 0) + '/respond';
-      console.error('[dsh-card-overlay-desktop-helper] bridge callback: ' + bridgeCallbackUrl);
+      console.error('[dsh-session-overlay-desktop-helper] bridge callback: ' + bridgeCallbackUrl);
     });
     return server;
   }
 
   /** 处理一个渲染端请求：拼宿主请求行 → 等应答 → 组装 Response（素材读盘） */
   async function handleBridgeRequest(request) {
-    const url = new URL(request.url); // dsh-card-overlay-bridge://dsh-card-overlay/dsh-card-overlay-7340/...
+    const url = new URL(request.url); // dsh-session-overlay-bridge://dsh-session-overlay/dsh-session-overlay-7340/...
     const method = request.method || 'GET';
     let body;
     // PATCH 也带体（待办的部分更新）：漏读会让宿主收到空体，把一次正常修改当成坏 JSON。
@@ -128,8 +128,8 @@ function createBridge({ isBridge, prefix, origin, token }) {
           headers: { ...headers, 'content-length': String(data.length), 'accept-ranges': 'bytes' },
         });
       } catch (e) {
-        console.error('[dsh-card-overlay-desktop-helper] bridge file read failed:', resp.file, e);
-        return new Response('dsh-card-overlay: asset read failed', { status: 500, headers });
+        console.error('[dsh-session-overlay-desktop-helper] bridge file read failed:', resp.file, e);
+        return new Response('dsh-session-overlay: asset read failed', { status: 500, headers });
       }
     }
     return new Response(resp.body ?? '', { status: resp.status || 200, headers });

@@ -10,7 +10,7 @@ const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('.
 
 const hostPid = parseHostPid(process.env.DSH_PET_HOST_PID);
 const desktopPid = parseHostPid(process.env.DSH_CARD_DESKTOP_PID);
-app.setName('dsh-card-overlay-electron-helper');
+app.setName('dsh-session-overlay-electron-helper');
 app.setAppUserModelId('com.dsh.session.overlay');
 
 for (const stream of [process.stdout, process.stderr]) {
@@ -20,7 +20,7 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 app.whenReady().then(() => {
-  const bridge = createBridge({ isBridge: true, prefix: 'dsh-card-overlay-bridge:' });
+  const bridge = createBridge({ isBridge: true, prefix: 'dsh-session-overlay-bridge:' });
   const callback = bridge.startCallback();
   const card = createCardWindows();
 
@@ -29,7 +29,7 @@ app.whenReady().then(() => {
     const search = query ? '?' + new URLSearchParams(query) : '';
     const result = await bridge.hostRequest(
       body ? 'POST' : 'GET',
-      '/dsh-card-overlay-7340/' + route + search,
+      '/dsh-session-overlay-7340/' + route + search,
       body && JSON.stringify(body),
       timeoutMs,
     );

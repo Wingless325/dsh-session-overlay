@@ -165,6 +165,6 @@ function apply(ctx: ClientContext): void {
 }
 
 window.__ModuleLoader__.load({
-  id: 'dsh-card-overlay',
+  id: 'dsh-session-overlay',
   factory: () => ({ name: 'session-card-desktop', inject: ['sessions', 'uiWorkspace', 'uiSession'], apply }),
 });

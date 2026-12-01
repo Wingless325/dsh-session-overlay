@@ -2,7 +2,7 @@
  * 共享常量叶子：画布几何、播放扩展名与插件 HTTP 挂载路径。
  * 路径对两端语义不同——宿主只认服务端路由段，浏览器才带挂载前缀，因此拆成两个导出。
  * 不 import 任何模块：宿主半侧直接引本文件，不经 shared/index 桶（桶里有 DOM 挂载代码）。
- * @module dsh-card-overlay/src/shared/constants
+ * @module dsh-session-overlay/src/shared/constants
  */
 /** thumb 画布高度。 */
 export const CANVAS_H = 360;
@@ -26,7 +26,7 @@ export const PET_REF_WIDTH = 462;
  * 宿主注册的路由段：服务端路径，永远不带浏览器挂载前缀。
  * 路由注册、匹配与桌面/独立模式拼地址都用它；带了前缀的地址在服务端是错的路由。
  */
-export const ROUTE_SEGMENT = '/dsh-card-overlay-7340';
+export const ROUTE_SEGMENT = '/dsh-session-overlay-7340';
 
 /**
  * 从文档基准地址取出挂载前缀（baseURI 的目录部分）。
@@ -52,7 +52,7 @@ export function mountPrefixOf(baseURI: string | undefined): string {
  * 一处算出浏览器侧地址：挂载前缀 + 路由段，供模块加载与单测共用。
  *
  * @param baseURI - 文档基准地址；缺省时按无前缀处理。
- * @returns 请求与素材的公共前缀，形如 `/app/x/dsh-card-overlay-7340`。
+ * @returns 请求与素材的公共前缀，形如 `/app/x/dsh-session-overlay-7340`。
  */
 export function routePathOf(baseURI: string | undefined): string {
   return mountPrefixOf(baseURI) + ROUTE_SEGMENT;

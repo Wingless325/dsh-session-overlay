@@ -1,4 +1,4 @@
-// tsdown 配置：dsh-card-overlay 只保留两个入口。
+// tsdown 配置：dsh-session-overlay 只保留两个入口。
 //   1) client → lib/client.js：DSH 浏览器插件（window.__ModuleLoader__ 形态，react/@deepseek-ai 外置）
 //   2) index  → lib/index.js：宿主半边（ESM，由 DSH Loader import）
 // 上游的 standalone / app / chat-panel 三个入口随宠物功能一并移除。

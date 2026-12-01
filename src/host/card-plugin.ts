@@ -20,7 +20,7 @@ export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'a
 
 export function apply(ctx: HostContext): void {
   if (process.platform !== 'win32') return;
-  const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-card-overlay', 'card.log'), base: ctx.logger });
+  const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-session-overlay', 'card.log'), base: ctx.logger });
   const cardFeed = createCardFeed({ ctx, log });
   const controller = ctx.sessionController;
   const models: CardModels = {
