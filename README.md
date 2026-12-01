@@ -61,7 +61,7 @@ npm pack --dry-run    # 检查发布内容（prepack 会自动 bundle）
 - 授权卡不能内联批准/拒绝，只能跳回 DSH 操作。
 - 浮窗始终接收鼠标：它覆盖的那块桌面区域点不到下面的窗口（这是移除穿透换来的拖动/缩放可靠性）。
 - 全屏判定看“前台窗口是否盖满显示器”，个别无边框最大化窗口可能被当作全屏。
-- 与上游 `dsh-pet` 不能共存（同一个 entry id 会冲突）。
+- 可以和上游 `dsh-pet` 共存：bundle entry id（`dsh-session-overlay` vs `dsh-pet`）、插件名（`card-overlay` vs `pet`）、HTTP 路由前缀（`/dsh-session-overlay-7340` vs `/dsh-pet-7340`）、bridge 前缀、helper 的 Electron userData 目录都不同（已逐项核对，零重叠）。只是两者都会往桌面放浮窗、功能重叠，同时装没有意义，建议只留一个。
 
 ## License
 
