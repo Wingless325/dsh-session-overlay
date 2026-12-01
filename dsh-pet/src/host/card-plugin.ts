@@ -1,0 +1,68 @@
+import { createCardDesktop } from './card-desktop.ts';
+import { createCardFeed } from './card-feed.ts';
+import { ROUTE_SEGMENT } from '../shared/constants.ts';
+import {
+  HelperProcess,
+  resolveElectronPath,
+  ensureElectronDownload,
+  defaultHelperMain,
+  dshHomeDir,
+} from './helper-process.ts';
+import { toBridgeResponse } from './plugin/desktop/bridge-response.ts';
+import { handleCardRoutes } from './routes/card.ts';
+import { createFileLogger } from './log-file.ts';
+import { dirname, join } from 'node:path';
+import type { HostContext } from './plugin/context.ts';
+
+export const name = 'pet';
+export const inject = ['sessionController', 'webServer', 'workspaceRegistry'];
+
+export function apply(ctx: HostContext): void {
+  if (process.platform !== 'win32') return;
+  const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-pet', 'card.log'), base: ctx.logger });
+  const cardFeed = createCardFeed({ ctx, log });
+  const controller = ctx.sessionController;
+  const workspace = ctx.workspaceRegistry;
+  const desktop = createCardDesktop(ctx, log);
+  let helper: HelperProcess | undefined;
+  let disposed = false;
+
+  ctx.effect(() => {
+    const start = async () => {
+      const electronPath = resolveElectronPath() ?? (await ensureElectronDownload({ logger: log }));
+      if (disposed || !electronPath) return;
+      helper = new HelperProcess(
+        {
+          electronPath,
+          helperPath: join(dirname(defaultHelperMain), 'card-main.js'),
+          env: { DSH_CARD_DESKTOP_PID: String(process.ppid) },
+          bridgeHandler: async (request) => {
+            const url = new URL(request.url ?? '/', 'http://localhost');
+            if (url.pathname.startsWith(ROUTE_SEGMENT + '/')) {
+              const result = await handleCardRoutes(
+                { cardFeed, controller, desktop, workspace },
+                {
+                  rest: url.pathname.slice(ROUTE_SEGMENT.length + 1),
+                  url,
+                  method: request.method ?? 'GET',
+                  body: request.body,
+                },
+              );
+              if (result) return toBridgeResponse(request.id, result);
+            }
+            return toBridgeResponse(request.id, { kind: 'text', status: 404, body: 'Unknown card route' });
+          },
+        },
+        log,
+      );
+      helper.start();
+      log.info('[DSH 会话浮窗] Helper 已启动');
+    };
+    void start().catch((error: unknown) => log.warn('[DSH 会话浮窗] 启动失败：' + String(error)));
+    return () => {
+      disposed = true;
+      helper?.stop('plugin-disposed');
+      log.dispose();
+    };
+  }, 'DSH 会话浮窗');
+}

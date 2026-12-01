@@ -37,7 +37,7 @@ export default defineConfig([
   {
     ...shared,
     entry: {
-      client: 'src/client/index.ts',
+      client: 'src/client/card-desktop.ts',
     },
     external: [/^@deepseek-ai\//, /^@electron\//, /^node:/],
     // 浏览器半侧必须能被**重复执行**：DSH 把 lib/client.js 当经典脚本加载，而 bundle
@@ -53,7 +53,7 @@ export default defineConfig([
     ...shared,
     // 宿主半侧保持 ESM（由 DSH 的 Loader import），绝不能包 IIFE。
     entry: {
-      index: 'src/host/index.ts',
+      index: 'src/host/card-plugin.ts',
     },
     external: [/^@deepseek-ai\//, /^@electron\//, /^node:/],
   },

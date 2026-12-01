@@ -1,0 +1,261 @@
+'use strict';
+
+const { app, BrowserWindow, screen } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULT_WIDTH = 740;
+const DEFAULT_HEIGHT = 500;
+const MIN_WIDTH = 440;
+const MIN_HEIGHT = 310;
+const COMPACT_WIDTH = 420;
+const COMPACT_HEIGHT = 94;
+const TASK_LIST_HEIGHT = 280;
+
+function clampToWorkArea(bounds, area, expanded = true, compactHeight = COMPACT_HEIGHT) {
+  const width = Math.min(area.width, expanded ? Math.max(MIN_WIDTH, bounds.width) : COMPACT_WIDTH);
+  const height = Math.min(area.height, expanded ? Math.max(MIN_HEIGHT, bounds.height) : compactHeight);
+  return {
+    x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - height)),
+    width,
+    height,
+  };
+}
+
+function createCardWindows() {
+  const file = path.join(app.getPath('userData'), 'card-window.json');
+  let win;
+  let ready = false;
+  let minimized = false;
+  let dismissed = false;
+  let saveTimer;
+  let expanded = false;
+  let listOpen = false;
+  let compactPosition;
+  let expandedBounds;
+  let savedState;
+  let applyingBounds = false;
+
+  function readLayout() {
+    try {
+      const layout = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const hasPosition = (bounds) => Number.isSafeInteger(bounds?.x) && Number.isSafeInteger(bounds?.y);
+      const hasBounds = (bounds) =>
+        hasPosition(bounds) &&
+        Number.isSafeInteger(bounds.width) &&
+        Number.isSafeInteger(bounds.height) &&
+        bounds.width > 0 &&
+        bounds.height > 0;
+      if (hasPosition(layout?.compact)) compactPosition = layout.compact;
+      if (hasBounds(layout?.expanded)) expandedBounds = layout.expanded;
+      if (!compactPosition && hasBounds(layout)) {
+        // The previous format stored a virtual full window with the same bottom and right edges.
+        compactPosition = { x: layout.x + layout.width - COMPACT_WIDTH, y: layout.y + layout.height - COMPACT_HEIGHT };
+        expandedBounds = {
+          x: layout.x,
+          y: layout.y,
+          width: layout.width,
+          height: layout.height < MIN_HEIGHT ? DEFAULT_HEIGHT : layout.height,
+        };
+      }
+    } catch {
+      // Missing or invalid settings use the default monitor location.
+    }
+  }
+
+  function saveBounds() {
+    clearTimeout(saveTimer);
+    if (applyingBounds || !win || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    if (expanded) expandedBounds = bounds;
+    else if (!listOpen) compactPosition = { x: bounds.x, y: bounds.y };
+    const layout = JSON.stringify({ compact: compactPosition, expanded: expandedBounds });
+    if (savedState === layout) return;
+    try {
+      fs.writeFileSync(file, layout, 'utf8');
+      savedState = layout;
+    } catch (error) {
+      console.error('[DSH 会话浮窗] 保存窗口位置失败：' + error.message);
+    }
+  }
+
+  function keepInWorkArea() {
+    if (applyingBounds || !win || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const next = clampToWorkArea(bounds, area, expanded, listOpen ? TASK_LIST_HEIGHT : COMPACT_HEIGHT);
+    if (Object.keys(next).some((key) => next[key] !== bounds[key])) win.setBounds(next);
+  }
+
+  function setProgressList(open) {
+    if (!win || win.isDestroyed() || expanded || listOpen === open) return listOpen;
+    if (!listOpen) saveBounds();
+    const desired = { ...compactPosition, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
+    const area = screen.getDisplayMatching(desired).workArea;
+    applyingBounds = true;
+    try {
+      listOpen = open;
+      win.setBounds(clampToWorkArea(desired, area, false, listOpen ? TASK_LIST_HEIGHT : COMPACT_HEIGHT));
+    } finally {
+      applyingBounds = false;
+    }
+    return listOpen;
+  }
+
+  function setExpanded(next) {
+    if (!win || win.isDestroyed() || expanded === next) return expanded;
+    if (listOpen) setProgressList(false);
+    saveBounds();
+    const current = win.getBounds();
+    const desired = next
+      ? (expandedBounds ?? {
+          x: current.x + current.width - DEFAULT_WIDTH,
+          y: current.y + current.height - DEFAULT_HEIGHT,
+          width: DEFAULT_WIDTH,
+          height: DEFAULT_HEIGHT,
+        })
+      : { ...compactPosition, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
+    const area = screen.getDisplayMatching(desired).workArea;
+    applyingBounds = true;
+    try {
+      expanded = next;
+      win.setResizable(true);
+      win.setMinimumSize(
+        Math.min(expanded ? MIN_WIDTH : COMPACT_WIDTH, area.width),
+        Math.min(expanded ? MIN_HEIGHT : COMPACT_HEIGHT, area.height),
+      );
+      win.setBounds(clampToWorkArea(desired, area, expanded));
+      win.setResizable(expanded);
+    } finally {
+      applyingBounds = false;
+    }
+    saveBounds();
+    return expanded;
+  }
+
+  function updateVisibility() {
+    if (!win || win.isDestroyed() || !ready) return;
+    if (minimized && !dismissed) {
+      if (!win.isVisible()) {
+        keepInWorkArea();
+        win.showInactive();
+      }
+    } else if (win.isVisible()) {
+      saveBounds();
+      win.hide();
+    }
+  }
+
+  function create() {
+    readLayout();
+    const remembered = compactPosition && { ...compactPosition, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
+    const area = (
+      remembered ? screen.getDisplayMatching(remembered) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    ).workArea;
+    expanded = false;
+    listOpen = false;
+    const bounds = clampToWorkArea(
+      remembered ?? {
+        x: area.x + area.width - COMPACT_WIDTH - 24,
+        y: area.y + area.height - COMPACT_HEIGHT - 24,
+        width: COMPACT_WIDTH,
+        height: COMPACT_HEIGHT,
+      },
+      area,
+      false,
+    );
+    win = new BrowserWindow({
+      ...bounds,
+      minWidth: Math.min(COMPACT_WIDTH, area.width),
+      minHeight: Math.min(COMPACT_HEIGHT, area.height),
+      frame: false,
+      backgroundColor: '#15191f',
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      title: 'DSH 会话浮窗',
+      webPreferences: {
+        preload: path.join(__dirname, '..', 'card-preload.js'),
+        contextIsolation: true,
+        sandbox: true,
+        spellcheck: false,
+      },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.once('ready-to-show', () => {
+      ready = true;
+      updateVisibility();
+    });
+    const scheduleSave = () => {
+      if (applyingBounds) return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(saveBounds, 250);
+    };
+    win.on('show', () => win.webContents.send('dsh-card:visibility', true));
+    win.on('hide', () => win.webContents.send('dsh-card:visibility', false));
+    win.on('move', scheduleSave);
+    const finishPlacement = () => {
+      if (applyingBounds) return;
+      keepInWorkArea();
+      saveBounds();
+    };
+    win.on('moved', finishPlacement);
+    win.on('resized', finishPlacement);
+    screen.on('display-metrics-changed', keepInWorkArea);
+    screen.on('display-removed', keepInWorkArea);
+    win.on('resize', scheduleSave);
+    win.on('close', (event) => {
+      event.preventDefault();
+      dismiss();
+    });
+    void win.loadFile(path.join(__dirname, '..', 'card.html')).catch((error) => {
+      console.error('[DSH 会话浮窗] 界面加载失败：' + error.message);
+      destroy();
+    });
+  }
+
+  function setHostMinimized(next) {
+    if (minimized === next) return;
+    minimized = next;
+    if (!next) dismissed = false;
+    if (next) {
+      if (!win) create();
+      else {
+        if (listOpen) setProgressList(false);
+        setExpanded(false);
+      }
+    }
+    updateVisibility();
+  }
+
+  function dismiss() {
+    dismissed = true;
+    updateVisibility();
+  }
+
+  function destroy() {
+    screen.removeListener('display-metrics-changed', keepInWorkArea);
+    screen.removeListener('display-removed', keepInWorkArea);
+    saveBounds();
+    win?.destroy();
+    win = undefined;
+    ready = false;
+  }
+
+  return {
+    setHostMinimized,
+    setExpanded,
+    setProgressList,
+    dismiss,
+    destroy,
+    owns: (frame) => Boolean(frame && win && !win.isDestroyed() && frame === win.webContents.mainFrame),
+  };
+}
+
+module.exports = { createCardWindows, clampToWorkArea };

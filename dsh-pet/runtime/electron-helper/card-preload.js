@@ -1,0 +1,18 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('cardBridge', {
+  sessions: (focus) => ipcRenderer.invoke('dsh-card:sessions', focus),
+  history: (session) => ipcRenderer.invoke('dsh-card:history', session),
+  state: (session, since) => ipcRenderer.invoke('dsh-card:state', session, since),
+  progress: (since) => ipcRenderer.invoke('dsh-card:progress', since),
+  setProgressList: (open) => ipcRenderer.invoke('dsh-card:progress-list', open),
+  setExpanded: (expanded) => ipcRenderer.invoke('dsh-card:expand', expanded),
+  send: (message) => ipcRenderer.invoke('dsh-card:send', message),
+  dismiss: () => ipcRenderer.invoke('dsh-card:dismiss'),
+  openHost: (target) => ipcRenderer.invoke('dsh-card:open-host', target),
+  onVisibility: (listener) => {
+    ipcRenderer.on('dsh-card:visibility', (_event, visible) => listener(visible));
+  },
+});

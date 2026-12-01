@@ -25,18 +25,19 @@ function createBridge({ isBridge, prefix, origin, token }) {
   let bridgeCallbackUrl = '';
 
   /** 渲染端请求 → 宿主（请求行带回调 URL）；返回宿主应答（{status, contentType?, body?, file?}），超时抛错 */
-  function bridgeRequest(method, url, body) {
+  function bridgeRequest(method, url, body, timeoutMs = 45_000) {
     return new Promise((resolve, reject) => {
       const id = ++bridgeSeq;
-      bridgePending.set(id, { resolve, reject });
-      process.stdout.write(prefix + JSON.stringify({ id, method, url, body, cb: bridgeCallbackUrl }) + '\n');
-      // 宿主若长期不应答（进程退出/宿主动作挂起）不无限挂起：45s 兜底（LLM 生成最长 30-60s）
-      setTimeout(() => {
+      // 交互调用默认保留较长的等待时间，进度轮询可以指定较短的超时。
+      const timer = setTimeout(() => {
         const p = bridgePending.get(id);
         if (!p) return;
         bridgePending.delete(id);
         p.reject(new Error('bridge request timeout'));
-      }, 45000).unref?.();
+      }, timeoutMs);
+      timer.unref?.();
+      bridgePending.set(id, { resolve, reject, timer });
+      process.stdout.write(prefix + JSON.stringify({ id, method, url, body, cb: bridgeCallbackUrl }) + '\n');
     });
   }
 
@@ -45,6 +46,7 @@ function createBridge({ isBridge, prefix, origin, token }) {
     const p = resp && bridgePending.get(resp.id);
     if (!p) return;
     bridgePending.delete(resp.id);
+    clearTimeout(p.timer);
     p.resolve(resp);
   }
 
@@ -134,8 +136,8 @@ function createBridge({ isBridge, prefix, origin, token }) {
   }
 
   /** 与宿主 handlePetRoute 通信：bridge 模式走管道，手动 start-desktop 流退回 HTTP 直连 */
-  async function hostRequest(method, url, body) {
-    if (isBridge) return bridgeRequest(method, url, body);
+  async function hostRequest(method, url, body, timeoutMs) {
+    if (isBridge) return bridgeRequest(method, url, body, timeoutMs);
     const resp = await fetch(origin + url, {
       method,
       headers: {
