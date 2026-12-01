@@ -341,11 +341,17 @@ function renderSessions() {
   }
 }
 
-function toolLine(frame) {
+function inlineText(text, limit) {
+  const line = String(text || '').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(line);
+  return chars.length > limit ? chars.slice(0, limit).join('') + '…' : line;
+}
+
+function toolLine(frame, withPrefix) {
   const entry = node('div', frame.ok === false ? 'tool-line failed' : 'tool-line');
   entry.append(
     node('span', 'marker', frame.ok === true ? '✓' : frame.ok === false ? '×' : '·'),
-    node('span', '', frame.text),
+    node('span', '', (withPrefix === false ? '' : '工具调用 · ') + frame.text),
   );
   return entry;
 }
@@ -408,13 +414,13 @@ function updateFrame(entry, frame) {
     entry.replaceChildren(summary, ...frame.subagents.map(subagentRow));
   } else if (frame.kind === 'tools') {
     entry.replaceChildren(
-      node('summary', '', '工具调用 · ' + frame.tools.length + ' 项'),
-      ...frame.tools.map(toolLine),
+      node('summary', '', frame.tools.length + ' 项工具调用'),
+      ...frame.tools.map((item) => toolLine(item, true)),
     );
   } else if (frame.kind === 'tool') {
-    entry.replaceChildren(toolLine(frame));
+    entry.replaceChildren(toolLine(frame, true));
   } else if (frame.kind === 'reasoning') {
-    entry.replaceChildren(node('summary', '', '思考摘要'), node('p', '', frame.text));
+    entry.replaceChildren(node('summary', '', '思考 · ' + inlineText(frame.text, 56)), node('p', '', frame.text));
   } else if (frame.kind === 'assistant') {
     const content = node('div', 'markdown');
     renderCardMarkdown(content, frame.text);

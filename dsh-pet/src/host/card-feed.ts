@@ -1,5 +1,4 @@
 import { sessionIdOf, shouldNotifySession } from './notify-events.ts';
-import { toolDetailFromEvent } from './tool-detail.ts';
 import type { HostContext } from './plugin/context.ts';
 
 export type CardFrameKind = 'user' | 'assistant' | 'reasoning' | 'tool' | 'approval';
@@ -32,6 +31,36 @@ const EVENT_TYPES = new Set([
   'approval/decided',
   'agent/error',
 ]);
+
+/** 工具调用行：`工具名 · 说明`（说明优先取 args.description，即模型给这次调用写的意图）。 */
+const TOOL_DESC_LIMIT = 42;
+
+function toolDescription(raw: unknown): string {
+  let args: unknown = raw;
+  if (typeof raw === 'string') {
+    try { args = JSON.parse(raw); } catch { return ''; }
+  }
+  if (!args || typeof args !== 'object') return '';
+  const record = args as Record<string, unknown>;
+  const pick = (key: string): string => {
+    const value = record[key];
+    return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+  };
+  let text = pick('description') || pick('command') || pick('query') || pick('pattern');
+  if (!text) {
+    const file = pick('file_path') || pick('path');
+    if (file) text = file.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '';
+  }
+  if (!text) return '';
+  const chars = Array.from(text);
+  return chars.length > TOOL_DESC_LIMIT ? chars.slice(0, TOOL_DESC_LIMIT).join('') + '…' : text;
+}
+
+function toolLineText(data: Record<string, unknown> | undefined): string {
+  const name = typeof data?.name === 'string' && data.name.trim() ? data.name.trim() : '工具';
+  const description = toolDescription(data?.arguments);
+  return description ? name + ' · ' + description : name;
+}
 
 function messageText(message: unknown, kind: string): string {
   const data = message as { content?: unknown; text?: unknown } | undefined;
@@ -126,7 +155,7 @@ function reduceEvents(events: readonly CardEvent[]) {
         break;
       }
       case 'tool/call': {
-        const frame = push('tool', toolDetailFromEvent({ data }) ?? String(data.name ?? '工具调用'));
+        const frame = push('tool', toolLineText(data));
         pendingTools.set(data.toolCallId ?? data.callId ?? data.id, frame);
         phase = 'working';
         break;
