@@ -53,6 +53,14 @@ Electron helper（上游骨架）
 └─ runtime/electron-helper/main/watch-desktop.ps1     检测 DSH 主窗口最小化/恢复
 ```
 
+## 安装
+
+```bash
+dsh plugin --profile desktop add dsh-card-overlay
+```
+
+装完把插件启用，完全退出 DSH 再启动。展开/收起、拖动、输入框都在浮窗里。
+
 ## 构建
 
 ```bash

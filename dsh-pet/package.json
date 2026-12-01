@@ -1,25 +1,26 @@
 {
-  "name": "dsh-pet",
-  "version": "0.4.9",
-  "description": "DeepSeek Harness Windows session overlay",
+  "name": "dsh-card-overlay",
+  "version": "0.1.0",
+  "description": "Minimized DSH session overlay: collapses into a progress bar and expands into steps plus a message composer. Fork of dsh-pet with the pet features removed.",
   "keywords": [
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
-    "desktop-pet",
-    "pet",
-    "floating-widget",
-    "web-ui",
+    "session-overlay",
+    "floating-window",
+    "overlay",
+    "electron",
     "cordis",
     "react"
   ],
-  "homepage": "https://github.com/PC2005-cloud/dsh-pet#readme",
+  "homepage": "https://github.com/Wingless325/dsh-card-overlay",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/PC2005-cloud/dsh-pet.git"
+    "url": "git+https://github.com/Wingless325/dsh-card-overlay.git",
+    "directory": "dsh-pet"
   },
   "bugs": {
-    "url": "https://github.com/PC2005-cloud/dsh-pet/issues"
+    "url": "https://github.com/Wingless325/dsh-card-overlay/issues"
   },
   "_comment": [
     "=============== dsh-pet 包清单说明 ===============",
@@ -161,5 +162,6 @@
     "tsdown": "^0.8.0",
     "typescript": "^5.5.0",
     "typescript-eslint": "^8.67.0"
-  }
+  },
+  "author": "Wingless325"
 }
