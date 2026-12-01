@@ -1,41 +1,51 @@
-# DSH 会话浮窗（card overlay fork）
+# 浮窗实现说明（CARD-OVERLAY）
 
-基于 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)（MIT）改造：**不要宠物**，只保留一个直角、透明、置顶的会话浮窗。
+本文件是 [README](README.md) 的技术补充，记录这次改造的入口与实现要点。
 
-## 行为
+## 入口
 
-- DSH 主窗口最小化时，屏幕右下角出现紧凑进度条（420×94）：阶段、已用时长、当前任务、展开/关闭。
-- 点「展开」变成 740×500 的面板：顶部会话栏、会话记录（用户/助手/思考/工具/授权帧）、底部输入框。
-- 拖动：`-webkit-app-region: drag`（标题栏与紧凑卡），按钮区为 `no-drag`。
-- 发送：走宿主 `sessionController.prompt`，真正把消息送进会话，不再用剪贴板降级。
-- 不渲染任何宠物、精灵图或宠物菜单。
+| 侧 | 文件 | 作用 |
+| --- | --- | --- |
+| 宿主 | `dsh-pet/src/host/card-plugin.ts` | Cordis 插件入口（name=`pet`），注入 `sessionController`、`webServer`、`workspaceRegistry` |
+| 宿主 | `dsh-pet/src/host/card-feed.ts` | 订阅 `session/event`，折叠为帧与阶段，维护多会话快照与长轮询 |
+| 宿主 | `dsh-pet/src/host/routes/card.ts` | `card-state` / `card-history` / `card-sessions` / `card-send` / `card-open` |
+| 宿主 | `dsh-pet/src/host/card-desktop.ts` | 启动与守护 helper（`helper-process.ts`） |
+| 宿主 | `dsh-pet/src/client/card-desktop.ts` | 客户端半侧（随 `dsh.client` 注入会话 UI） |
+| Helper | `dsh-pet/runtime/electron-helper/card-main.js` | Electron 主进程入口 |
+| Helper | `dsh-pet/runtime/electron-helper/main/card.js` | 窗口：740×500（紧凑 420×94）、透明置顶、位置持久化 |
+| Helper | `dsh-pet/runtime/electron-helper/card.html` + `card.css` + `card-renderer.js` | 面板 UI |
+| Helper | `dsh-pet/runtime/electron-helper/main/watch-desktop.ps1` | 检测 DSH 主窗口最小化/恢复 |
 
-## 入口与构建
+## 数据流
 
-- 宿主入口：`dsh-pet/tsdown.config.mjs` 把 `index` 指向 `src/host/card-plugin.ts`，`client` 指向 `src/client/card-desktop.ts`。
-- Helper 入口：`runtime/electron-helper/card-main.js`（Electron 主进程），窗口逻辑在 `runtime/electron-helper/main/card.js`。
-- 构建：
+```
+session/event ──> card-feed ──> CardSnapshot ──/card-state(长轮询)──> card-renderer
+                                                      ▲
+card-send(POST) ──> sessionController.prompt ─────────┘
+helper <──stdout 协议── bridge.js <──fetch dsh-pet-bridge://dsh-pet/dsh-pet-7340/*── 渲染端
+```
+
+## 构建与安装
 
 ```bash
 cd dsh-pet
 pnpm install
-npx tsdown        # 产物在 lib/，DSH 加载 lib/index.js 与 lib/client.js
+npx tsdown      # 产物 lib/
 ```
 
-## 安装到本地 DSH（开发）
-
-```powershell
-# 用本地目录安装（pnpm 会建 symlink，改完 lib/ 后重启 DSH 即生效）
-dsh plugin --profile desktop add D:\path\to\dsh-pet
-# 或本仓库用 plugin_manager 的 install_bundle 指向 dsh-pet 目录
-```
-
-## 已知限制
-
-- 授权（approval）只能展示，点「查看授权」跳回主窗口，不能在浮窗内批准（宿主未暴露回答接口）。
-- 浮窗在 Windows 上恒为置顶（`screen-saver` 层级），没有点击穿透开关。
-- `lib/` 为构建产物，不入库。
+安装：把 `dsh-pet/` 链接到 DSH profile 的 `node_modules/dsh-pet`，在 profile `package.json` 的 `dependencies` 与 `dsh.profile.bundles` 中加入 `dsh-pet`，完全退出 DSH 后重启。
 
 ## 与上游的差异
 
-只做了「会话浮窗」一条线：新增 `src/host/card-*.ts`、`src/host/routes/card.ts`、`src/client/card-desktop.ts`、`runtime/electron-helper/card-*`、`runtime/electron-helper/main/{card.js,watch-desktop.ps1}`，并改了 `main/bridge.js`、`package.json`（client inject）、`tsdown.config.mjs`。宠物相关代码原样保留，未删除。
+- 删除/停用宠物窗口、宠物菜单、语音、余额、气泡等全部宠物功能；
+- helper 改为卡片模式启动（`DSH_PET_CARD=1`），无宠物时不再短路退出；
+- 新增 `card-feed`、`card` 路由与面板 UI；
+- 发送走 `sessionController.prompt`（上游无此能力），不再使用剪贴板降级；
+- 窗口改为透明、直角、置顶的 740×500（紧凑 420×94）。
+
+## 已知限制
+
+- 只消费当前宿主会话事件，跨进程不可用；
+- 「允许/拒绝」只负责打开 DSH 对应会话，不代答审批；
+- Windows 优先，透明无框窗在异常缩放/多屏下可能需要微调；
+- 未发布 npm，需要本地构建。
