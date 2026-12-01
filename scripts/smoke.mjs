@@ -62,7 +62,7 @@ for (const file of ['card-main.js', 'card-preload.js', 'card-renderer.js', 'card
 }
 
 const renderer = readFileSync(path.join(root, 'runtime/electron-helper/card-renderer.js'), 'utf8');
-check('默认点击穿透', renderer.includes('setIgnoreMouseEvents') === false && renderer.includes('setInteractive(true)') === false && renderer.includes('refreshInteractive'));
+check('默认点击穿透', renderer.includes('setIgnoreMouseEvents') === false && renderer.includes('refreshInteractive'));
 check('渲染端切换穿透', renderer.includes('[data-hit]'));
 check('工具行前缀', renderer.includes('工具调用 ·'));
 check('思考行前缀', renderer.includes('思考 ·'));
@@ -75,6 +75,13 @@ check('全屏隐藏逻辑', cardJs.includes('!fullscreen'));
 const watcher = readFileSync(path.join(root, 'runtime/electron-helper/main/watch-desktop.ps1'), 'utf8');
 check('watcher 输出 JSON', watcher.includes('"minimized"') && watcher.includes('"fullscreen"'));
 check('watcher 支持 -Once', watcher.includes('[switch]$Once'));
+
+const preload = readFileSync(path.join(root, 'runtime/electron-helper/card-preload.js'), 'utf8');
+const mainJs = readFileSync(path.join(root, 'runtime/electron-helper/card-main.js'), 'utf8');
+const css = readFileSync(path.join(root, 'runtime/electron-helper/card.css'), 'utf8');
+check('拖动 IPC 已接线', preload.includes('cardDragStart') && mainJs.includes('dsh-card:drag-start') && typeof cardJs === 'string' && cardJs.includes('function startDrag('));
+check('渲染端自定义拖动', renderer.includes('dragZone') && renderer.includes('cardDragStart'));
+check('不再使用 app-region 拖动', !css.includes('-webkit-app-region: drag'));
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} 项失败：`);

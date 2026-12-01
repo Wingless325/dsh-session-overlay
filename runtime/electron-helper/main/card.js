@@ -37,6 +37,7 @@ function createCardWindows() {
   let savedState;
   let applyingBounds = false;
   let interactive = false;
+  let dragging;
   let fullscreen = false;
 
   function readLayout() {
@@ -223,6 +224,39 @@ function createCardWindows() {
     });
   }
 
+  // 自定义拖动：由渲染端用 pointer + 屏幕坐标驱动，避免 -webkit-app-region
+  // 在透明置顶窗 + setIgnoreMouseEvents 组合下失效。
+  function startDrag(pointerX, pointerY) {
+    if (!win || win.isDestroyed()) return false;
+    const bounds = win.getBounds();
+    dragging = { pointerX, pointerY, x: bounds.x, y: bounds.y };
+    return true;
+  }
+
+  function moveDrag(pointerX, pointerY) {
+    if (!dragging || !win || win.isDestroyed()) return false;
+    const bounds = win.getBounds();
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const next = clampToWorkArea(
+      {
+        x: dragging.x + (pointerX - dragging.pointerX),
+        y: dragging.y + (pointerY - dragging.pointerY),
+        width: bounds.width,
+        height: bounds.height,
+      },
+      area,
+      expanded,
+    );
+    win.setBounds(next);
+    return true;
+  }
+
+  function endDrag() {
+    if (!dragging) return;
+    dragging = undefined;
+    saveBounds();
+  }
+
   function setInteractive(next) {
     const value = Boolean(next);
     if (value === interactive) return;
@@ -270,6 +304,9 @@ function createCardWindows() {
     setFullscreen,
     setInteractive,
     setExpanded,
+    startDrag,
+    moveDrag,
+    endDrag,
     setProgressList,
     dismiss,
     destroy,

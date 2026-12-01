@@ -1027,12 +1027,14 @@ let interactiveOn = false;
 let pointerInside = false;
 let pointerX = 0;
 let pointerY = 0;
+let dragActive = false;
 function hitTest() {
   if (!pointerInside) return false;
   const element = document.elementFromPoint(pointerX, pointerY);
   return Boolean(element && element.closest('[data-hit]'));
 }
 function refreshInteractive() {
+  if (dragActive) return;
   const next = hitTest();
   if (next === interactiveOn) return;
   interactiveOn = next;
@@ -1049,6 +1051,42 @@ document.addEventListener(
   true,
 );
 document.addEventListener('pointerdown', () => refreshInteractive(), true);
+// 自定义拖动：不依赖 -webkit-app-region（它在透明置顶窗 + 忽略鼠标的组合下会失效）。
+// 用屏幕坐标发给主进程移动窗口，pointermove 捕获阶段持续跟随。
+const DRAG_INTERACTIVE = 'button, a, input, textarea, select, [role="button"], [data-session], [data-dismiss-session]';
+function dragZone(target) {
+  if (!target || !target.closest) return false;
+  if (target.closest(DRAG_INTERACTIVE)) return false;
+  return Boolean(target.closest('.titlebar, .progress-card'));
+}
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (event.button !== 0 || !dragZone(event.target)) return;
+    dragActive = true;
+    interactiveOn = true;
+    if (typeof bridge.setInteractive === 'function') bridge.setInteractive(true);
+    if (typeof bridge.cardDragStart === 'function') bridge.cardDragStart(event.screenX, event.screenY);
+    event.preventDefault();
+  },
+  true,
+);
+window.addEventListener(
+  'pointermove',
+  (event) => {
+    if (!dragActive) return;
+    if (typeof bridge.cardDragMove === 'function') bridge.cardDragMove(event.screenX, event.screenY);
+  },
+  true,
+);
+function stopDrag() {
+  if (!dragActive) return;
+  dragActive = false;
+  if (typeof bridge.cardDragEnd === 'function') bridge.cardDragEnd();
+}
+window.addEventListener('pointerup', stopDrag, true);
+window.addEventListener('pointercancel', stopDrag, true);
+window.addEventListener('blur', stopDrag, true);
 document.addEventListener(
   'pointerleave',
   () => {

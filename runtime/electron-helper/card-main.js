@@ -56,6 +56,9 @@ app.whenReady().then(() => {
   handle('dsh-card:select-model', (body) => request('card-model', undefined, body));
   handle('dsh-card:dismiss', () => card.dismiss());
   handle('dsh-card:interactive', (on) => card.setInteractive(on === true));
+  handle('dsh-card:drag-start', (x, y) => card.startDrag(Number(x), Number(y)));
+  handle('dsh-card:drag-move', (x, y) => card.moveDrag(Number(x), Number(y)));
+  handle('dsh-card:drag-end', () => card.endDrag());
   handle('dsh-card:open-host', async (target) => {
     const navigation = target?.sessionId
       ? await request('card-open', undefined, target).catch(() => undefined)

@@ -53,7 +53,6 @@ button:disabled {
 }
 button,
 .window-actions {
-  -webkit-app-region: no-drag;
 }
 .titlebar {
   display: grid;
@@ -64,7 +63,6 @@ button,
   background: var(--chrome);
   border-bottom: 1px solid var(--line);
   user-select: none;
-  -webkit-app-region: drag;
 }
 .window-grip {
   height: 100%;
@@ -112,7 +110,6 @@ button,
   align-self: stretch;
   padding: 0 3px;
   gap: 3px;
-  -webkit-app-region: no-drag;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
@@ -493,7 +490,6 @@ body[data-mode='expanded'] > .progress-card {
   min-width: 0;
   padding: 11px 9px 9px 14px;
   border-top: 2px solid var(--line);
-  -webkit-app-region: drag;
   overflow: hidden;
 }
 .progress-card[data-phase='thinking'],
@@ -585,7 +581,6 @@ body[data-mode='expanded'] > .progress-card {
   flex: 0 0 auto;
   align-items: center;
   gap: 2px;
-  -webkit-app-region: no-drag;
 }
 .progress-actions button {
   padding: 2px 5px;
@@ -610,7 +605,6 @@ body[data-mode='compact'][data-progress-list='open'] {
   grid-template-rows: 92px minmax(0, 1fr);
 }
 body[data-progress-list='open'] .progress-card {
-  -webkit-app-region: no-drag;
 }
 .progress-card[data-phase='offline'] .progress-dot {
   background: var(--amber);
