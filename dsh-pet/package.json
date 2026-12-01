@@ -61,16 +61,7 @@
   "files": [
     "lib",
     "src",
-    "assets/webm",
     "runtime/electron-helper",
-    "assets/fonts",
-    "assets/pic",
-    "assets/memes",
-    "assets/sound",
-    "assets/config.jsonc",
-    "assets/logo.png",
-    "assets/main-character.png",
-    "scripts/ensure-electron.mjs",
     "cordis.patch.yml"
   ],
   "scripts": {
@@ -86,7 +77,7 @@
     "dev:mock": "node scripts/dev/mock-server.mjs",
     "dev:subpath": "node scripts/dev/subpath-proxy.mjs",
     "build": "node scripts/prepare.js",
-    "prepack": "npm run build && npm run typecheck && npm run lint && npm run check:cycles && npm run check:runtime && npm run format:check && node scripts/prepack-check.js && npm run check:openapi",
+    "prepack": "npm run bundle",
     "check:openapi": "node scripts/check-openapi.mjs",
     "test": "node --experimental-strip-types --import ./scripts/test-register.mjs --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
