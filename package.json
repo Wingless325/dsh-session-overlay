@@ -13,13 +13,13 @@
     "cordis",
     "react"
   ],
-  "homepage": "https://github.com/Wingless325/dsh-card-overlay",
+  "homepage": "https://github.com/Wingless325/dsh-session-overlay",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Wingless325/dsh-card-overlay.git"
+    "url": "git+https://github.com/Wingless325/dsh-session-overlay.git"
   },
   "bugs": {
-    "url": "https://github.com/Wingless325/dsh-card-overlay/issues"
+    "url": "https://github.com/Wingless325/dsh-session-overlay/issues"
   },
   "type": "module",
   "main": "lib/index.js",
