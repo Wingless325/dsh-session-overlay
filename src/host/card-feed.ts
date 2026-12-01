@@ -16,7 +16,7 @@ export type CardSessionInfo = { id: string; phase: CardPhase; updatedAt: number;
 type CardEvent = { type: string; seq?: number; time?: number; data?: Record<string, unknown> };
 const DISPLAY_LIMIT = 32_000;
 const EVENT_LIMIT = 500;
-const FRAME_LIMIT = 80;
+const FRAME_LIMIT = 240;
 const EVENT_TYPES = new Set([
   'turn/start',
   'turn/end',

@@ -69,7 +69,7 @@ check('思考行前缀', renderer.includes('思考 ·'));
 check('授权按钮文案', renderer.includes('去 DSH 处理') && !renderer.includes('查看请求'));
 
 const cardJs = readFileSync(path.join(root, 'runtime/electron-helper/main/card.js'), 'utf8');
-check('卡片窗口默认忽略鼠标', cardJs.includes('setIgnoreMouseEvents(!interactive, { forward: true })'));
+check('卡片窗口默认单击穿透 + 轮询切换', cardJs.includes('setIgnoreMouseEvents(true, { forward: true })') && cardJs.includes('startHitTest'));
 check('全屏隐藏逻辑', cardJs.includes('!fullscreen'));
 
 const watcher = readFileSync(path.join(root, 'runtime/electron-helper/main/watch-desktop.ps1'), 'utf8');

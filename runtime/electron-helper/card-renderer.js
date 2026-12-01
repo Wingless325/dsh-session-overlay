@@ -368,6 +368,9 @@ function displayFrames(frames, stream, subagents) {
       else display.push({ id: frame.id + ':group', kind: 'tools', tools: [frame] });
     } else display.push(frame);
   }
+  if (stream && stream.text && stream.text.trim()) {
+    display.push({ id: 'stream', kind: 'assistant', text: stream.text });
+  }
   if (subagents.length) display.push({ id: 'subagents', kind: 'subagents', subagents });
   return display;
 }
