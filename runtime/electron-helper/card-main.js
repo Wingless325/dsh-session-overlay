@@ -55,6 +55,7 @@ app.whenReady().then(() => {
   handle('dsh-card:models', () => request('card-models'));
   handle('dsh-card:select-model', (body) => request('card-model', undefined, body));
   handle('dsh-card:dismiss', () => card.dismiss());
+  handle('dsh-card:interactive', (on) => card.setInteractive(on === true));
   handle('dsh-card:open-host', async (target) => {
     const navigation = target?.sessionId
       ? await request('card-open', undefined, target).catch(() => undefined)
@@ -103,10 +104,18 @@ app.whenReady().then(() => {
     );
     const lines = createInterface({ input: watcher.stdout });
     lines.on('line', (line) => {
-      if (line === '1' || line === '0') {
-        console.log('[DSH card] minimized=' + line);
-        card.setHostMinimized(line === '1');
+      const text = String(line).trim();
+      if (!text) return;
+      let state;
+      try {
+        state = JSON.parse(text);
+      } catch {
+        return;
       }
+      if (!state || typeof state !== 'object') return;
+      console.log('[DSH card] minimized=' + Boolean(state.minimized) + ' fullscreen=' + Boolean(state.fullscreen));
+      card.setFullscreen(state.fullscreen === true);
+      card.setHostMinimized(state.minimized === true);
     });
     watcher.stderr.on('data', (chunk) => console.error('[DSH 会话浮窗] 窗口检测：' + String(chunk).trim()));
     watcher.on('error', (error) => console.error('[DSH 会话浮窗] 窗口检测启动失败：' + error.message));

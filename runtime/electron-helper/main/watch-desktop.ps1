@@ -1,17 +1,34 @@
 param(
   [int]$DesktopProcessId,
   [int]$HostProcessId,
-  [int]$OwnerProcessId
+  [int]$OwnerProcessId,
+  [switch]$Once
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class DshWindowState {
-  [DllImport("user32.dll")]
-  public static extern bool IsIconic(IntPtr handle);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MONITORINFO {
+    public int cbSize;
+    public RECT rcMonitor;
+    public RECT rcWork;
+    public int dwFlags;
+  }
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr handle);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr handle, out RECT rect);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr handle, System.Text.StringBuilder name, int size);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr handle, int flags);
+  [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 }
 '@
+
 $owner = Get-Process -Id $OwnerProcessId -ErrorAction SilentlyContinue
 $targets = @(
   foreach ($targetId in @($DesktopProcessId, $HostProcessId) | Select-Object -Unique) {
@@ -20,17 +37,54 @@ $targets = @(
     }
   }
 )
-$last = ''
-while ($owner -and -not $owner.HasExited) {
-  $state = '0'
+$excluded = @('Shell_TrayWnd', 'Progman', 'WorkerW', 'Shell_SecondaryTrayWnd')
+
+function Get-DshState {
+  $minimized = $false
   foreach ($target in $targets) {
     if ($target.HasExited) { continue }
     $target.Refresh()
     $handle = $target.MainWindowHandle
     if ($handle -eq [IntPtr]::Zero) { continue }
-    if ([DshWindowState]::IsIconic($handle)) { $state = '1' }
+    if ([DshWindowState]::IsIconic($handle)) { $minimized = $true }
     break
   }
+
+  $fullscreen = $false
+  $foreground = [DshWindowState]::GetForegroundWindow()
+  if ($foreground -ne [IntPtr]::Zero -and [DshWindowState]::IsWindowVisible($foreground)) {
+    $name = New-Object System.Text.StringBuilder 256
+    [void][DshWindowState]::GetClassName($foreground, $name, $name.Capacity)
+    $class = $name.ToString()
+    $foregroundPid = 0
+    [void][DshWindowState]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid)
+    $rect = New-Object DshWindowState+RECT
+    if ([DshWindowState]::GetWindowRect($foreground, [ref]$rect)) {
+      $monitor = [DshWindowState]::MonitorFromWindow($foreground, 2)
+      $info = New-Object DshWindowState+MONITORINFO
+      $info.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($info)
+      if ($monitor -ne [IntPtr]::Zero -and [DshWindowState]::GetMonitorInfo($monitor, [ref]$info)) {
+        $m = $info.rcMonitor
+        $coversMonitor = ($rect.Left -le $m.Left) -and ($rect.Top -le $m.Top) -and ($rect.Right -ge $m.Right) -and ($rect.Bottom -ge $m.Bottom)
+        $ownProcess = ($OwnerProcessId -gt 0) -and ($foregroundPid -eq $OwnerProcessId)
+        if ($coversMonitor -and -not $ownProcess -and ($excluded -notcontains $class) -and -not [DshWindowState]::IsIconic($foreground)) {
+          $fullscreen = $true
+        }
+      }
+    }
+  }
+
+  return ('{{"minimized":{0},"fullscreen":{1}}}' -f $minimized.ToString().ToLower(), $fullscreen.ToString().ToLower())
+}
+
+if ($Once) {
+  [Console]::WriteLine((Get-DshState))
+  exit 0
+}
+
+$last = ''
+while ($owner -and -not $owner.HasExited) {
+  $state = Get-DshState
   if ($state -ne $last) {
     [Console]::WriteLine($state)
     $last = $state

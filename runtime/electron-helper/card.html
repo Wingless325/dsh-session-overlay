@@ -10,7 +10,7 @@
     <script defer src="./card-renderer.js"></script>
   </head>
   <body data-mode="compact">
-    <section class="progress-card" id="progress-card" aria-label="任务进度">
+    <section class="progress-card" id="progress-card" aria-label="任务进度" data-hit>
       <div class="progress-main">
         <div class="progress-top">
           <span id="progress-dot" class="progress-dot" aria-hidden="true"></span>
@@ -31,16 +31,16 @@
         </div>
       </div>
       <div class="progress-actions">
-        <button type="button" id="progress-review" hidden>查看授权</button>
+        <button type="button" id="progress-review" hidden>去 DSH 处理</button>
         <button type="button" id="expand" aria-label="展开会话">展开 <span aria-hidden="true">↗</span></button>
         <button type="button" id="compact-close" class="close" title="收起浮窗" aria-label="收起浮窗">×</button>
       </div>
     </section>
-    <section class="progress-list" id="progress-list" aria-label="并行任务" hidden>
+    <section class="progress-list" id="progress-list" aria-label="并行任务" data-hit hidden>
       <header><strong>任务进度</strong><button type="button" id="progress-list-close">收起</button></header>
       <ul id="progress-list-rows"></ul>
     </section>
-    <header class="titlebar">
+    <header class="titlebar" data-hit>
       <span class="window-grip" title="拖动浮窗" aria-hidden="true"></span>
       <div class="window-actions">
         <button type="button" id="open">回到主界面 <span aria-hidden="true">↗</span></button>
@@ -50,10 +50,10 @@
         </button>
       </div>
     </header>
-    <main class="transcript" id="transcript" aria-label="会话记录" tabindex="0">
+    <main class="transcript" id="transcript" aria-label="会话记录" tabindex="0" data-hit>
       <div class="messages" id="messages"></div>
     </main>
-    <footer class="bottom">
+    <footer class="bottom" data-hit>
       <div class="approval" id="approval" hidden></div>
       <div class="composer-context">
         <div class="target" id="target">请选择会话</div>
@@ -78,7 +78,7 @@
         <span class="shortcut">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </footer>
-    <dialog id="model-picker" aria-labelledby="model-picker-title">
+    <dialog id="model-picker" aria-labelledby="model-picker-title" data-hit>
       <div class="model-picker-header">
         <h2 id="model-picker-title">选择模型</h2>
         <button type="button" id="model-close" aria-label="关闭模型选择">×</button>

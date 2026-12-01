@@ -1,0 +1,84 @@
+// 静态 smoke 检查：不依赖 Electron / DSH，可在 CI 里跑。
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const failures = [];
+let passed = 0;
+
+function check(name, condition, detail = '') {
+  if (condition) {
+    passed += 1;
+    console.log(`PASS ${name}`);
+  } else {
+    failures.push(name + (detail ? ` (${detail})` : ''));
+    console.log(`FAIL ${name}${detail ? ` (${detail})` : ''}`);
+  }
+}
+
+const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+check('package name', pkg.name === 'dsh-session-overlay', pkg.name);
+check('bundle patch', pkg.dsh?.bundle?.patch === './cordis.patch.yml');
+check('files 含 runtime', (pkg.files ?? []).includes('runtime/electron-helper'));
+check('compat 含 0.2.2', pkg.dsh?.compatibility?.dshReleases?.['0.2.2'] === 'compatible');
+
+const patch = readFileSync(path.join(root, 'cordis.patch.yml'), 'utf8');
+check('patch entry id', patch.includes('- id: dsh-session-overlay'));
+check('patch entry name', patch.includes("name: 'dsh-session-overlay'"));
+check('patch 无宠物 entry', !patch.includes('- id: dsh-pet') && !patch.includes("name: 'dsh-pet'"));
+
+for (const file of ['lib/index.js', 'lib/client.js']) {
+  check(`build 产物 ${file}`, existsSync(path.join(root, file)));
+}
+
+const helperFiles = [
+  'card-main.js',
+  'card-preload.js',
+  'card-renderer.js',
+  'card-markdown.js',
+  'card.html',
+  'card.css',
+  'main/card.js',
+  'main/bridge.js',
+  'main/watch-desktop.ps1',
+  'host-liveness.js',
+  'range.js',
+];
+for (const file of helperFiles) {
+  check(`helper 文件 ${file}`, existsSync(path.join(root, 'runtime/electron-helper', file)));
+}
+
+for (const file of ['card-main.js', 'card-preload.js', 'card-renderer.js', 'card-markdown.js', 'main/card.js', 'main/bridge.js', 'host-liveness.js', 'range.js']) {
+  try {
+    execFileSync(process.execPath, ['--check', path.join(root, 'runtime/electron-helper', file)], { stdio: 'pipe' });
+    passed += 1;
+    console.log(`PASS node --check ${file}`);
+  } catch (error) {
+    failures.push(`node --check ${file}: ${error.message}`);
+    console.log(`FAIL node --check ${file}`);
+  }
+}
+
+const renderer = readFileSync(path.join(root, 'runtime/electron-helper/card-renderer.js'), 'utf8');
+check('默认点击穿透', renderer.includes('setIgnoreMouseEvents') === false && renderer.includes('setInteractive(true)') === false && renderer.includes('refreshInteractive'));
+check('渲染端切换穿透', renderer.includes('[data-hit]'));
+check('工具行前缀', renderer.includes('工具调用 ·'));
+check('思考行前缀', renderer.includes('思考 ·'));
+check('授权按钮文案', renderer.includes('去 DSH 处理') && !renderer.includes('查看请求'));
+
+const cardJs = readFileSync(path.join(root, 'runtime/electron-helper/main/card.js'), 'utf8');
+check('卡片窗口默认忽略鼠标', cardJs.includes('setIgnoreMouseEvents(!interactive, { forward: true })'));
+check('全屏隐藏逻辑', cardJs.includes('!fullscreen'));
+
+const watcher = readFileSync(path.join(root, 'runtime/electron-helper/main/watch-desktop.ps1'), 'utf8');
+check('watcher 输出 JSON', watcher.includes('"minimized"') && watcher.includes('"fullscreen"'));
+check('watcher 支持 -Once', watcher.includes('[switch]$Once'));
+
+if (failures.length > 0) {
+  console.error(`\n${failures.length} 项失败：`);
+  for (const failure of failures) console.error(' - ' + failure);
+  process.exit(1);
+}
+console.log(`\n${passed} 项通过`);

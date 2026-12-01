@@ -472,7 +472,7 @@ function renderApprovals(items) {
       const row = node('div', 'approval-row');
       const text = node('span', '', '等待授权 · ' + item.label);
       text.title = item.label;
-      const button = node('button', '', '查看请求');
+      const button = node('button', '', '去 DSH 处理');
       button.type = 'button';
       button.addEventListener('click', () => openHost(item.id));
       row.append(text, button);
@@ -673,11 +673,11 @@ function renderProgressList(tasks) {
         const approvalLine = node('div', 'progress-list-approval');
         const label = node('span', 'progress-row-title', request.label || '需要授权');
         label.title = label.textContent;
-        const review = node('button', 'progress-row-review', '查看授权');
+        const review = node('button', 'progress-row-review', '去 DSH 处理');
         review.type = 'button';
         review.disabled = Boolean(disconnectedAt);
         review.dataset.progressRow = taskKey(task) + ':approval:' + request.id;
-        review.setAttribute('aria-label', '查看授权 ' + label.textContent);
+        review.setAttribute('aria-label', '去 DSH 处理 ' + label.textContent);
         review.addEventListener('click', () => openProgressApproval(task, request));
         approvalLine.append(label, review);
         row.append(approvalLine);
@@ -1022,5 +1022,45 @@ document.addEventListener('keydown', (event) => {
 document.getElementById('close').addEventListener('click', () => void bridge.dismiss());
 if (bridge.onVisibility) bridge.onVisibility(visibility);
 else document.addEventListener('visibilitychange', () => visibility(!document.hidden));
+// 点击穿透：窗口默认整窗不接收鼠标，指针落在可交互区域（[data-hit]）时才接管。
+let interactiveOn = false;
+let pointerInside = false;
+let pointerX = 0;
+let pointerY = 0;
+function hitTest() {
+  if (!pointerInside) return false;
+  const element = document.elementFromPoint(pointerX, pointerY);
+  return Boolean(element && element.closest('[data-hit]'));
+}
+function refreshInteractive() {
+  const next = hitTest();
+  if (next === interactiveOn) return;
+  interactiveOn = next;
+  if (typeof bridge.setInteractive === 'function') bridge.setInteractive(next);
+}
+document.addEventListener(
+  'pointermove',
+  (event) => {
+    pointerInside = true;
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    refreshInteractive();
+  },
+  true,
+);
+document.addEventListener('pointerdown', () => refreshInteractive(), true);
+document.addEventListener(
+  'pointerleave',
+  () => {
+    pointerInside = false;
+    refreshInteractive();
+  },
+  true,
+);
+window.addEventListener('scroll', () => refreshInteractive(), true);
+window.addEventListener('blur', () => {
+  pointerInside = false;
+  refreshInteractive();
+});
 showEmpty('正在连接 DeepSeek Harness…');
 restart();

@@ -36,6 +36,8 @@ function createCardWindows() {
   let expandedBounds;
   let savedState;
   let applyingBounds = false;
+  let interactive = false;
+  let fullscreen = false;
 
   function readLayout() {
     try {
@@ -136,7 +138,7 @@ function createCardWindows() {
 
   function updateVisibility() {
     if (!win || win.isDestroyed() || !ready) return;
-    if (minimized && !dismissed) {
+    if (minimized && !dismissed && !fullscreen) {
       if (!win.isVisible()) {
         keepInWorkArea();
         win.showInactive();
@@ -190,6 +192,7 @@ function createCardWindows() {
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.once('ready-to-show', () => {
       ready = true;
+      win.setIgnoreMouseEvents(!interactive, { forward: true });
       updateVisibility();
     });
     const scheduleSave = () => {
@@ -218,6 +221,20 @@ function createCardWindows() {
       console.error('[DSH 会话浮窗] 界面加载失败：' + error.message);
       destroy();
     });
+  }
+
+  function setInteractive(next) {
+    const value = Boolean(next);
+    if (value === interactive) return;
+    interactive = value;
+    if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(!value, { forward: true });
+  }
+
+  function setFullscreen(next) {
+    const value = Boolean(next);
+    if (value === fullscreen) return;
+    fullscreen = value;
+    updateVisibility();
   }
 
   function setHostMinimized(next) {
@@ -250,6 +267,8 @@ function createCardWindows() {
 
   return {
     setHostMinimized,
+    setFullscreen,
+    setInteractive,
     setExpanded,
     setProgressList,
     dismiss,
