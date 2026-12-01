@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('cardBridge', {
   cardDragStart: (x, y) => ipcRenderer.invoke('dsh-card:drag-start', x, y),
   cardDragMove: (x, y) => ipcRenderer.invoke('dsh-card:drag-move', x, y),
   cardDragEnd: () => ipcRenderer.invoke('dsh-card:drag-end'),
+  cardResizeStart: (edge, x, y) => ipcRenderer.invoke('dsh-card:resize-start', edge, x, y),
+  cardResizeMove: (x, y) => ipcRenderer.invoke('dsh-card:resize-move', x, y),
+  cardResizeEnd: () => ipcRenderer.invoke('dsh-card:resize-end'),
   openHost: (target) => ipcRenderer.invoke('dsh-card:open-host', target),
   onVisibility: (listener) => {
     ipcRenderer.on('dsh-card:visibility', (_event, visible) => listener(visible));

@@ -1031,6 +1031,28 @@ let pointerInside = false;
 let pointerX = 0;
 let pointerY = 0;
 let dragActive = false;
+// 透明无框窗在 Windows 上没有系统级缩放边框，这里自己做边缘拖拽缩放。
+let resizeEdge = '';
+const RESIZE_EDGE = 7;
+const RESIZE_CURSORS = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' };
+function edgeAtViewport(x, y) {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  let edge = '';
+  if (x <= RESIZE_EDGE) edge += 'w';
+  if (x >= width - 1 - RESIZE_EDGE) edge += 'e';
+  if (y <= RESIZE_EDGE) edge += 'n';
+  if (y >= height - 1 - RESIZE_EDGE) edge += 's';
+  return edge;
+}
+function updateResizeCursor(edge) {
+  document.body.style.cursor = edge ? RESIZE_CURSORS[edge] || 'default' : '';
+}
+function stopResize() {
+  if (!resizeEdge) return;
+  resizeEdge = '';
+  if (typeof bridge.cardResizeEnd === 'function') bridge.cardResizeEnd();
+}
 function hitTest() {
   if (!pointerInside) return false;
   const element = document.elementFromPoint(pointerX, pointerY);
@@ -1049,6 +1071,11 @@ document.addEventListener(
     pointerInside = true;
     pointerX = event.clientX;
     pointerY = event.clientY;
+    if (resizeEdge) {
+      if (typeof bridge.cardResizeMove === 'function') bridge.cardResizeMove(event.screenX, event.screenY);
+      return;
+    }
+    updateResizeCursor(edgeAtViewport(event.clientX, event.clientY));
     refreshInteractive();
   },
   true,
@@ -1065,7 +1092,17 @@ function dragZone(target) {
 document.addEventListener(
   'pointerdown',
   (event) => {
-    if (event.button !== 0 || !dragZone(event.target)) return;
+    if (event.button !== 0) return;
+    const edge = edgeAtViewport(event.clientX, event.clientY);
+    if (edge) {
+      resizeEdge = edge;
+      interactiveOn = true;
+      if (typeof bridge.setInteractive === 'function') bridge.setInteractive(true);
+      if (typeof bridge.cardResizeStart === 'function') bridge.cardResizeStart(edge, event.screenX, event.screenY);
+      event.preventDefault();
+      return;
+    }
+    if (!dragZone(event.target)) return;
     dragActive = true;
     interactiveOn = true;
     if (typeof bridge.setInteractive === 'function') bridge.setInteractive(true);
@@ -1087,9 +1124,9 @@ function stopDrag() {
   dragActive = false;
   if (typeof bridge.cardDragEnd === 'function') bridge.cardDragEnd();
 }
-window.addEventListener('pointerup', stopDrag, true);
-window.addEventListener('pointercancel', stopDrag, true);
-window.addEventListener('blur', stopDrag, true);
+window.addEventListener('pointerup', () => { stopResize(); stopDrag(); }, true);
+window.addEventListener('pointercancel', () => { stopResize(); stopDrag(); }, true);
+window.addEventListener('blur', () => { stopResize(); stopDrag(); }, true);
 document.addEventListener(
   'pointerleave',
   () => {

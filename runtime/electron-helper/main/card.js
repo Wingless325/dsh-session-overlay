@@ -8,13 +8,15 @@ const DEFAULT_WIDTH = 880;
 const DEFAULT_HEIGHT = 460;
 const MIN_WIDTH = 620;
 const MIN_HEIGHT = 340;
+const COMPACT_MIN_WIDTH = 300;
+const COMPACT_MIN_HEIGHT = 84;
 const COMPACT_WIDTH = 420;
 const COMPACT_HEIGHT = 94;
 const TASK_LIST_HEIGHT = 280;
 
-function clampToWorkArea(bounds, area) {
-  const width = Math.min(area.width, Math.max(MIN_WIDTH, bounds.width));
-  const height = Math.min(area.height, Math.max(MIN_HEIGHT, bounds.height));
+function clampToWorkArea(bounds, area, minWidth = MIN_WIDTH, minHeight = MIN_HEIGHT) {
+  const width = Math.min(area.width, Math.max(minWidth, bounds.width));
+  const height = Math.min(area.height, Math.max(minHeight, bounds.height));
   return {
     x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - width)),
     y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - height)),
@@ -88,7 +90,12 @@ function createCardWindows() {
     if (applyingBounds || !win || win.isDestroyed()) return;
     const bounds = win.getBounds();
     const area = screen.getDisplayMatching(bounds).workArea;
-    const next = clampToWorkArea(bounds, area);
+    const next = clampToWorkArea(
+      bounds,
+      area,
+      expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
+      expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
+    );
     if (Object.keys(next).some((key) => next[key] !== bounds[key])) win.setBounds(next);
   }
 
@@ -104,7 +111,7 @@ function createCardWindows() {
     applyingBounds = true;
     try {
       listOpen = open;
-      win.setBounds(clampToWorkArea(desired, area));
+      win.setBounds(clampToWorkArea(desired, area, COMPACT_MIN_WIDTH, COMPACT_MIN_HEIGHT));
     } finally {
       applyingBounds = false;
     }
@@ -134,10 +141,17 @@ function createCardWindows() {
       expanded = next;
       win.setResizable(true);
       win.setMinimumSize(
-        Math.min(expanded ? MIN_WIDTH : COMPACT_WIDTH, area.width),
-        Math.min(expanded ? MIN_HEIGHT : COMPACT_HEIGHT, area.height),
+        Math.min(expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, area.width),
+        Math.min(expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT, area.height),
       );
-      win.setBounds(clampToWorkArea(desired, area));
+      win.setBounds(
+        clampToWorkArea(
+          desired,
+          area,
+          expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
+          expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
+        ),
+      );
     } finally {
       applyingBounds = false;
     }
@@ -242,6 +256,68 @@ function createCardWindows() {
   // 自定义拖动：由渲染端用 pointer + 屏幕坐标驱动，避免 -webkit-app-region
   // 在透明置顶窗 + setIgnoreMouseEvents 组合下失效。
   let dragResizable = false;
+
+  let resizeEdge = '';
+  let resizeStart;
+
+  function startResize(edge, pointerX, pointerY) {
+    if (!win || win.isDestroyed()) return;
+    resizeEdge = typeof edge === 'string' ? edge : '';
+    resizeStart = { x: pointerX, y: pointerY, bounds: win.getBounds() };
+    if (!win.isResizable()) win.setResizable(true);
+  }
+
+  function moveResize(pointerX, pointerY) {
+    if (!resizeEdge || !resizeStart || !win || win.isDestroyed()) return;
+    const dx = pointerX - resizeStart.x;
+    const dy = pointerY - resizeStart.y;
+    const base = resizeStart.bounds;
+    const minWidth = expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH;
+    const minHeight = expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT;
+    let x = base.x;
+    let y = base.y;
+    let width = base.width;
+    let height = base.height;
+    if (resizeEdge.includes('e')) width = base.width + dx;
+    if (resizeEdge.includes('s')) height = base.height + dy;
+    if (resizeEdge.includes('w')) {
+      x = base.x + dx;
+      width = base.width - dx;
+    }
+    if (resizeEdge.includes('n')) {
+      y = base.y + dy;
+      height = base.height - dy;
+    }
+    if (width < minWidth) {
+      if (resizeEdge.includes('w')) x = base.x + base.width - minWidth;
+      width = minWidth;
+    }
+    if (height < minHeight) {
+      if (resizeEdge.includes('n')) y = base.y + base.height - minHeight;
+      height = minHeight;
+    }
+    const area = screen.getDisplayMatching(base).workArea;
+    applyingBounds = true;
+    try {
+      win.setBounds(
+        clampToWorkArea(
+          { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) },
+          area,
+          minWidth,
+          minHeight,
+        ),
+      );
+    } finally {
+      applyingBounds = false;
+    }
+  }
+
+  function endResize() {
+    if (!resizeEdge) return;
+    resizeEdge = '';
+    resizeStart = undefined;
+    saveBounds();
+  }
 
   function startDrag(pointerX, pointerY) {
     if (!win || win.isDestroyed()) return false;
@@ -369,6 +445,9 @@ function createCardWindows() {
     startDrag,
     moveDrag,
     endDrag,
+    startResize,
+    moveResize,
+    endResize,
     setProgressList,
     dismiss,
     destroy,
