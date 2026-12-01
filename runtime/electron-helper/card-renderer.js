@@ -1093,7 +1093,13 @@ document.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0) return;
-    const edge = edgeAtViewport(event.clientX, event.clientY);
+    let edge = edgeAtViewport(event.clientX, event.clientY);
+    // 标题栏/进度卡优先当作拖动区：只有贴左/右边 4px 才让位给缩放，
+    // 上边缘（n/ne/nw）在标题栏内一律不缩放，否则用户想拖窗口会变成改大小。
+    if (dragZone(event.target) && edge) {
+      const nearSide = event.clientX <= 4 || event.clientX >= window.innerWidth - 5;
+      if (edge.includes('n') || !nearSide) edge = '';
+    }
     if (edge) {
       resizeEdge = edge;
       try { document.documentElement.setPointerCapture(event.pointerId); } catch (e) {}

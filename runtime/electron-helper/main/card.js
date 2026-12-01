@@ -347,7 +347,8 @@ function createCardWindows() {
         height: bounds.height,
       },
       area,
-      expanded,
+      expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
+      expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
     );
     applyingBounds = true;
     try {
