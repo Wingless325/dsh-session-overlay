@@ -1,6 +1,6 @@
 # dsh-session-overlay
 
-DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 后缩成一条进度条，展开后能看到当前会话在做什么（思考、分析、写入、调用、授权、子代理），并直接发消息；平时整窗点击穿透，不挡游戏鼠标；前台全屏时自动隐藏。**
+DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 后缩成一条进度条，展开后能看到当前会话在做什么（思考、分析、写入、调用、授权、子代理），并直接发消息；窗口可拖动、可缩放，两种形态各自记住尺寸；前台全屏时自动隐藏。**
 
 > 本项目基于 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的代码（MIT License）改出来。
 > 说直接点：它那套东西对这个项目**基本没用**——精灵动画、宠物菜单、气泡、语音、余额、互动、素材生成，一个都没用上；
@@ -10,12 +10,12 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 后缩成一条
 ## 现在能做什么
 
 - **最小化后的进度条**：DSH 最小化时，右下角常驻一条紧凑卡片（处理中 / 秒数 / 当前任务摘要 / 展开 / ×）。
-- **展开面板**（默认约 880×460，最小 620×340，可拖动、位置与尺寸会记住）：
+- **展开面板**（默认约 880×460，最小 620×340，可拖动、可缩放；进度条与展开各自记住自己的尺寸）：
   - 过程帧：`思考 · …`、`分析/回复`、`写入`（写文件动作）、`工具调用 · 工具名 · 调用说明`、`授权请求`、`子代理`；
   - 长轮询实时刷新（`/dsh-session-overlay-7340/card-state`，最长挂 15s）；
   - **没有会话标签栏**——只显示当前会话的过程。
 - **底部输入框**：直接给当前会话发消息（Enter 发送，Shift+Enter 换行）。
-- **点击穿透**：浮窗默认整窗不接收鼠标；指针移到标题栏、会话区、输入区、进度卡这些可交互区域时才接管，移开立刻恢复穿透——最大化打字或全屏游戏时不会挡住点击。
+- **整窗可交互**：拖动标题栏移动、拖窗口边缘缩放；早期版本试过“点击穿透”，但穿透与拖动/缩放冲突（指针移出后收不到事件，尺寸只能动一点），已移除，现在浮窗始终接收鼠标。
 - **前台全屏自动隐藏**：检测到前台窗口盖满显示器（游戏 / 视频 / 全屏应用）时浮窗自动隐藏，退出全屏后恢复。
 - **授权卡**：只做展示（哪个工具、写哪个文件），按钮「去 DSH 处理」一键跳回 DSH 点批准/拒绝。
 
@@ -34,7 +34,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 ```bash
 pnpm install
 npm run bundle        # 产出 lib/index.js（宿主半边 ESM）与 lib/client.js（浏览器半侧 IIFE）
-npm run check         # tsdown + 37 项静态 smoke（scripts/smoke.mjs）
+npm run check         # tsdown + 40 项静态 smoke（scripts/smoke.mjs）
 npm pack --dry-run    # 检查发布内容（prepack 会自动 bundle）
 ```
 
@@ -48,7 +48,7 @@ npm pack --dry-run    # 检查发布内容（prepack 会自动 bundle）
 | `src/host/card-feed.ts` | 订阅 `session/event`，折叠成帧与阶段 |
 | `src/host/routes/card.ts` | `card-state` / `card-sessions` / `card-history` / `card-send` 等路由 |
 | `runtime/electron-helper/card-main.js` | 浮窗进程入口（卡片模式） |
-| `runtime/electron-helper/main/card.js` | 窗口创建、拖动、穿透、全屏隐藏、位置持久化 |
+| `runtime/electron-helper/main/card.js` | 窗口创建、拖动、边缘缩放、全屏隐藏、位置与尺寸持久化 |
 | `runtime/electron-helper/main/watch-desktop.ps1` | 最小化 / 全屏状态检测（输出 JSON） |
 | `runtime/electron-helper/card.html` + `card-*.js/css` | 浮窗页面（直角、深色、无宠物） |
 | `cordis.patch.yml` | bundle 挂载声明（entry id = 包名） |
@@ -59,7 +59,7 @@ npm pack --dry-run    # 检查发布内容（prepack 会自动 bundle）
 - 只显示当前会话的过程帧；切会话需要回 DSH 里切（本版没有会话栏）。
 - 子代理只显示状态行，不展开子代理内部的工具细节。
 - 授权卡不能内联批准/拒绝，只能跳回 DSH 操作。
-- 穿透切换依赖指针移动事件：若指针瞬间飞入控件，第一下点击可能被穿透吞掉，动一下即恢复。
+- 浮窗始终接收鼠标：它覆盖的那块桌面区域点不到下面的窗口（这是移除穿透换来的拖动/缩放可靠性）。
 - 全屏判定看“前台窗口是否盖满显示器”，个别无边框最大化窗口可能被当作全屏。
 - 与上游 `dsh-pet` 不能共存（同一个 entry id 会冲突）。
 
