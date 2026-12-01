@@ -12,9 +12,9 @@ const COMPACT_WIDTH = 420;
 const COMPACT_HEIGHT = 94;
 const TASK_LIST_HEIGHT = 280;
 
-function clampToWorkArea(bounds, area, expanded = true, compactHeight = COMPACT_HEIGHT) {
-  const width = Math.min(area.width, expanded ? Math.max(MIN_WIDTH, bounds.width) : COMPACT_WIDTH);
-  const height = Math.min(area.height, expanded ? Math.max(MIN_HEIGHT, bounds.height) : compactHeight);
+function clampToWorkArea(bounds, area) {
+  const width = Math.min(area.width, Math.max(MIN_WIDTH, bounds.width));
+  const height = Math.min(area.height, Math.max(MIN_HEIGHT, bounds.height));
   return {
     x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - width)),
     y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - height)),
@@ -72,7 +72,7 @@ function createCardWindows() {
     if (applyingBounds || !win || win.isDestroyed()) return;
     const bounds = win.getBounds();
     if (expanded) expandedBounds = bounds;
-    else if (!listOpen) compactPosition = { x: bounds.x, y: bounds.y };
+    else if (!listOpen) compactPosition = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
     const layout = JSON.stringify({ compact: compactPosition, expanded: expandedBounds });
     if (savedState === layout) return;
     try {
@@ -87,19 +87,23 @@ function createCardWindows() {
     if (applyingBounds || !win || win.isDestroyed()) return;
     const bounds = win.getBounds();
     const area = screen.getDisplayMatching(bounds).workArea;
-    const next = clampToWorkArea(bounds, area, expanded, listOpen ? TASK_LIST_HEIGHT : COMPACT_HEIGHT);
+    const next = clampToWorkArea(bounds, area);
     if (Object.keys(next).some((key) => next[key] !== bounds[key])) win.setBounds(next);
   }
 
   function setProgressList(open) {
     if (!win || win.isDestroyed() || expanded || listOpen === open) return listOpen;
     if (!listOpen) saveBounds();
-    const desired = { ...compactPosition, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
+    const desired = {
+      ...compactPosition,
+      width: compactPosition.width ?? COMPACT_WIDTH,
+      height: listOpen ? TASK_LIST_HEIGHT : compactPosition.height ?? COMPACT_HEIGHT,
+    };
     const area = screen.getDisplayMatching(desired).workArea;
     applyingBounds = true;
     try {
       listOpen = open;
-      win.setBounds(clampToWorkArea(desired, area, false, listOpen ? TASK_LIST_HEIGHT : COMPACT_HEIGHT));
+      win.setBounds(clampToWorkArea(desired, area));
     } finally {
       applyingBounds = false;
     }
@@ -118,7 +122,11 @@ function createCardWindows() {
           width: DEFAULT_WIDTH,
           height: DEFAULT_HEIGHT,
         })
-      : { ...compactPosition, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
+      : {
+          ...compactPosition,
+          width: compactPosition.width ?? COMPACT_WIDTH,
+          height: compactPosition.height ?? COMPACT_HEIGHT,
+        };
     const area = screen.getDisplayMatching(desired).workArea;
     applyingBounds = true;
     try {
@@ -128,8 +136,7 @@ function createCardWindows() {
         Math.min(expanded ? MIN_WIDTH : COMPACT_WIDTH, area.width),
         Math.min(expanded ? MIN_HEIGHT : COMPACT_HEIGHT, area.height),
       );
-      win.setBounds(clampToWorkArea(desired, area, expanded));
-      win.setResizable(expanded);
+      win.setBounds(clampToWorkArea(desired, area));
     } finally {
       applyingBounds = false;
     }
@@ -152,7 +159,11 @@ function createCardWindows() {
 
   function create() {
     readLayout();
-    const remembered = compactPosition && { ...compactPosition, width: COMPACT_WIDTH, height: COMPACT_HEIGHT };
+    const remembered = compactPosition && {
+      ...compactPosition,
+      width: compactPosition.width ?? COMPACT_WIDTH,
+      height: compactPosition.height ?? COMPACT_HEIGHT,
+    };
     const area = (
       remembered ? screen.getDisplayMatching(remembered) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     ).workArea;
@@ -170,11 +181,12 @@ function createCardWindows() {
     );
     win = new BrowserWindow({
       ...bounds,
-      minWidth: Math.min(COMPACT_WIDTH, area.width),
-      minHeight: Math.min(COMPACT_HEIGHT, area.height),
+      minWidth: Math.min(320, area.width),
+      minHeight: Math.min(120, area.height),
       frame: false,
       backgroundColor: '#15191f',
-      resizable: false,
+      // 允许用户拖动边框调整大小；尺寸会按形态分别记住。
+      resizable: true,
       maximizable: false,
       minimizable: false,
       fullscreenable: false,
