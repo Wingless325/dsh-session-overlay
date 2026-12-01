@@ -39,6 +39,7 @@ function createCardWindows() {
   let interactive = false;
   let dragging;
   let fullscreen = false;
+  let suppressHideUntil = 0;
 
   function readLayout() {
     try {
@@ -146,7 +147,8 @@ function createCardWindows() {
 
   function updateVisibility() {
     if (!win || win.isDestroyed() || !ready) return;
-    if (minimized && !dismissed && !fullscreen) {
+    const keepForSend = Date.now() < suppressHideUntil;
+    if ((minimized || keepForSend) && !dismissed && !fullscreen) {
       if (!win.isVisible()) {
         keepInWorkArea();
         win.showInactive();
@@ -333,6 +335,15 @@ function createCardWindows() {
     updateVisibility();
   }
 
+  function keepVisibleFor(ms) {
+    suppressHideUntil = Date.now() + Math.max(0, Number(ms) || 0);
+    if (!win || win.isDestroyed() || !ready) return;
+    if (!win.isVisible() && !dismissed) {
+      keepInWorkArea();
+      win.showInactive();
+    }
+  }
+
   function dismiss() {
     dismissed = true;
     updateVisibility();
@@ -354,6 +365,7 @@ function createCardWindows() {
     setFullscreen,
     setInteractive,
     setExpanded,
+    keepVisibleFor,
     startDrag,
     moveDrag,
     endDrag,

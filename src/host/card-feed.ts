@@ -13,7 +13,7 @@ type SubmissionState = 'queued' | 'started' | 'discarded';
 
 export type CardSessionInfo = { id: string; phase: CardPhase; updatedAt: number; lastUser: string };
 
-type CardEvent = { type: string; seq?: number; time?: number; data?: Record<string, unknown> };
+type CardEvent = { type: string; seq?: number; time?: number; data?: Record<string, unknown>; local?: boolean };
 const DISPLAY_LIMIT = 32_000;
 const EVENT_LIMIT = 500;
 const FRAME_LIMIT = 240;
@@ -125,7 +125,8 @@ function reduceEvents(events: readonly CardEvent[]) {
       case 'user/message': {
         const message = data.message ?? data;
         const source = (message as { source?: { kind?: string } }).source;
-        if (source && source.kind !== 'user') break;
+        // 浮窗自己发出的消息来源不是 user，但同样属于用户输入，需要显示。
+        if (source && source.kind !== 'user' && !event.local) break;
         const requestId = requestIdOf(message);
         if (requestId) submissions.set(requestId, 'started');
         const text = messageText(message, 'text');
@@ -369,6 +370,13 @@ export function createCardFeed({ ctx, log }: { ctx: HostContext; log: { warn(mes
     }
   }
 
+  const cardSubmissions = new Set<string>();
+
+  function noteSubmission(requestId: string) {
+    cardSubmissions.add(requestId);
+    if (cardSubmissions.size > 40) cardSubmissions.delete(cardSubmissions.values().next().value as string);
+  }
+
   function snapshot(sessionId?: string) {
     const sessions = list();
     const id = sessionId ?? sessions[0]?.id ?? null;
@@ -427,11 +435,16 @@ export function createCardFeed({ ctx, log }: { ctx: HostContext; log: { warn(mes
         eventCount += 1;
         lastType = event.type;
         if (!EVENT_TYPES.has(event.type)) return;
+        const message = (event.data as { message?: unknown } | undefined)?.message ?? event.data;
+        const local = event.type === 'user/message' && (() => {
+          const rid = requestIdOf(message);
+          return !!rid && cardSubmissions.has(rid);
+        })();
         try {
           const card = cardOf(id);
           card.updatedAt = Date.now();
           if (['assistant/message', 'turn/end', 'agent/error'].includes(event.type)) card.stream = undefined;
-          update(card, [{ ...event, time: event.time ?? card.updatedAt }]);
+          update(card, [{ ...event, local, time: event.time ?? card.updatedAt }]);
           if (event.type === 'turn/end' || event.type === 'agent/error') recordOutcome(id, card);
         } catch (error) {
           log.warn('[DSH 会话浮窗] 读取会话事件失败：' + String(error));

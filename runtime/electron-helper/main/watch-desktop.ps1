@@ -2,7 +2,8 @@ param(
   [int]$DesktopProcessId,
   [int]$HostProcessId,
   [int]$OwnerProcessId,
-  [switch]$Once
+  [switch]$Once,
+  [switch]$Minimize
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -19,6 +20,7 @@ public static class DshWindowState {
     public int dwFlags;
   }
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr handle);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle, int command);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr handle, out RECT rect);
@@ -75,6 +77,20 @@ function Get-DshState {
   }
 
   return ('{{"minimized":{0},"fullscreen":{1}}}' -f $minimized.ToString().ToLower(), $fullscreen.ToString().ToLower())
+}
+
+if ($Minimize) {
+  foreach ($target in $targets) {
+    if ($target.HasExited) { continue }
+    $target.Refresh()
+    $handle = $target.MainWindowHandle
+    if ($handle -ne [IntPtr]::Zero) {
+      [void][DshWindowState]::ShowWindow($handle, 6)
+      break
+    }
+  }
+  [Console]::WriteLine((Get-DshState))
+  exit 0
 }
 
 if ($Once) {

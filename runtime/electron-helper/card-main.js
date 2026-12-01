@@ -50,7 +50,15 @@ app.whenReady().then(() => {
   handle('dsh-card:progress', (since) => request('card-progress', { since }, undefined, 11_000));
   handle('dsh-card:progress-list', (open) => card.setProgressList(open === true));
   handle('dsh-card:expand', (expanded) => card.setExpanded(expanded === true));
-  handle('dsh-card:send', (body) => request('card-send', undefined, body));
+  handle('dsh-card:send', async (body) => {
+    const result = await request('card-send', undefined, body);
+    if (result?.ok) {
+      // 从浮窗发消息时不要把主窗口弹出来：短暂保持浮窗可见，并把主窗口按回去。
+      card.keepVisibleFor(2500);
+      if (hostMinimized) setTimeout(minimizeHost, 700);
+    }
+    return result;
+  });
   handle('dsh-card:model', (session) => request('card-model', { session }));
   handle('dsh-card:models', () => request('card-models'));
   handle('dsh-card:select-model', (body) => request('card-model', undefined, body));
@@ -77,7 +85,36 @@ app.whenReady().then(() => {
 
   let watcher;
   let restart;
+  let hostMinimized = false;
   let quitting = false;
+  function minimizeHost() {
+    if (!(desktopPid > 0)) return;
+    const powershell = path.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    const child = spawn(
+      powershell,
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        path.join(__dirname, 'main', 'watch-desktop.ps1'),
+        '-DesktopProcessId',
+        String(desktopPid),
+        '-Minimize',
+      ],
+      { windowsHide: true, stdio: 'ignore' },
+    );
+    child.unref();
+  }
+
   function watchDesktop() {
     const powershell = path.join(
       process.env.SystemRoot || 'C:\\Windows',
@@ -116,6 +153,7 @@ app.whenReady().then(() => {
         return;
       }
       if (!state || typeof state !== 'object') return;
+      hostMinimized = state.minimized === true;
       console.log('[DSH card] minimized=' + Boolean(state.minimized) + ' fullscreen=' + Boolean(state.fullscreen));
       card.setFullscreen(state.fullscreen === true);
       card.setHostMinimized(state.minimized === true);

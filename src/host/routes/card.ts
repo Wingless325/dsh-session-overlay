@@ -193,7 +193,9 @@ export async function handleCardRoutes(
         { requestId, sessionId, mode: 'queue', content: [{ type: 'text', text }] },
         signal,
       );
-      return result.accepted === true ? okResult({ ok: true }) : failResult('generate-error', 'DSH 未确认接收');
+      if (result.accepted !== true) return failResult('generate-error', 'DSH 未确认接收');
+      cardFeed.noteSubmission(requestId);
+      return okResult({ ok: true });
     } catch {
       return failResult('generate-error', 'DSH 未确认接收，请重试或在主窗口查看');
     }
