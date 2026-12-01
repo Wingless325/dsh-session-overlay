@@ -8,6 +8,15 @@ const draft = document.getElementById('draft');
 const send = document.getElementById('send');
 const status = document.getElementById('status');
 const targetLabel = document.getElementById('target');
+const modelTrigger = document.getElementById('model-trigger');
+const modelLabel = document.getElementById('model-label');
+const modelPicker = document.getElementById('model-picker');
+const modelOptions = document.getElementById('model-options');
+const modelMessage = document.getElementById('model-message');
+const modelApply = document.getElementById('model-apply');
+const modelSupported =
+  typeof bridge.model === 'function' && typeof bridge.models === 'function' && typeof bridge.selectModel === 'function';
+modelTrigger.hidden = !modelSupported;
 const approval = document.getElementById('approval');
 const progressCard = document.getElementById('progress-card');
 const progressPhase = document.getElementById('progress-phase');
@@ -54,6 +63,14 @@ let manualSelection = false;
 let connected = false;
 let reading = false;
 let displayedApprovals = '';
+let selectedModel;
+let lastUsedModel;
+let modelChoices = [];
+let modelReadSerial = 0;
+let modelReading = '';
+let modelPickerSession = '';
+let modelCatalogSerial = 0;
+let modelSwitchSession = '';
 let expanded = !compactSupported;
 let changingMode = false;
 let progressRevision = -1;
@@ -131,6 +148,148 @@ function updateStatus() {
   }
 }
 
+function sameModel(left, right) {
+  return Boolean(left && right && left.provider === right.provider && left.model === right.model);
+}
+
+function getModelName(model) {
+  return modelChoices.find((choice) => sameModel(choice, model))?.name || model?.model || '';
+}
+
+function updateModelTrigger(session) {
+  if (!modelSupported) return;
+  modelTrigger.disabled = !session || Boolean(modelSwitchSession) || submission(sessionId).sending;
+  modelLabel.textContent =
+    modelSwitchSession === sessionId && sessionId ? '正在切换' : getModelName(selectedModel) || '选择模型';
+  const running = ['thinking', 'working', 'replying', 'waiting'].includes(phase);
+  modelTrigger.title =
+    running && lastUsedModel && selectedModel && !sameModel(lastUsedModel, selectedModel)
+      ? '本轮最近使用 ' + getModelName(lastUsedModel) + '，后续使用 ' + getModelName(selectedModel)
+      : '切换会话模型';
+}
+
+async function refreshCurrentModel(id) {
+  if (!modelSupported || !id || modelReading === id || modelSwitchSession === id) return;
+  const serial = ++modelReadSerial;
+  modelReading = id;
+  try {
+    const result = await bridge.model(id);
+    if (serial !== modelReadSerial || id !== sessionId || result?.ok !== true) return;
+    selectedModel = result.selected;
+    lastUsedModel = result.lastUsed;
+    updateModelTrigger(sessions.find((item) => item.id === id));
+    if (modelPicker.open) updateModelPickerControls();
+  } catch {
+    // The next session refresh retries after the host reconnects.
+  } finally {
+    if (serial === modelReadSerial) modelReading = '';
+  }
+}
+
+function setModelMessage(text, error = false) {
+  modelMessage.textContent = text;
+  modelMessage.dataset.error = String(error);
+}
+
+function pickerChoice() {
+  return modelOptions.value ? modelChoices[Number(modelOptions.value)] : undefined;
+}
+
+function updateModelPickerControls() {
+  const choice = pickerChoice();
+  modelOptions.disabled = !modelChoices.length || Boolean(modelSwitchSession);
+  modelApply.disabled = !choice || sameModel(choice, selectedModel) || Boolean(modelSwitchSession);
+  modelApply.textContent = modelSwitchSession ? '正在切换' : '切换';
+}
+
+function closeModelPicker() {
+  modelPickerSession = '';
+  modelCatalogSerial += 1;
+  if (modelPicker.open) modelPicker.close();
+}
+
+async function openModelPicker() {
+  if (!modelSupported || !sessionId || modelTrigger.disabled || modelPicker.open) return;
+  const id = sessionId;
+  modelPickerSession = id;
+  const serial = ++modelCatalogSerial;
+  modelOptions.replaceChildren();
+  modelOptions.disabled = true;
+  modelApply.disabled = true;
+  setModelMessage('正在读取可用模型…');
+  modelPicker.showModal();
+  try {
+    const result = await bridge.models();
+    if (serial !== modelCatalogSerial || id !== modelPickerSession || !modelPicker.open) return;
+    if (!result?.ok) throw new Error(result?.message || '无法读取模型列表');
+    const groups = document.createDocumentFragment();
+    modelChoices = [];
+    for (const provider of result.groups || []) {
+      const group = node('optgroup');
+      group.label = provider.name || provider.id;
+      for (const model of provider.models) {
+        const id = String(modelChoices.length);
+        const choice = {
+          model: model.id,
+          name: model.name || model.id,
+          provider: provider.id,
+          reasoningEffort: model.defaultEffort,
+        };
+        modelChoices.push(choice);
+        const option = node('option', '', choice.name);
+        option.value = id;
+        if (sameModel(choice, selectedModel)) option.selected = true;
+        group.append(option);
+      }
+      groups.append(group);
+    }
+    modelOptions.replaceChildren(groups);
+    const current = modelChoices.findIndex((item) => sameModel(item, selectedModel));
+    modelOptions.selectedIndex = current;
+    setModelMessage(
+      modelChoices.length === 0 ? '暂无可选模型' : result.unavailable ? result.unavailable + ' 个服务商暂不可用' : '',
+    );
+    updateModelPickerControls();
+    updateModelTrigger(sessions.find((item) => item.id === id));
+    if (modelChoices.length) modelOptions.focus();
+  } catch (error) {
+    if (serial === modelCatalogSerial && modelPicker.open) setModelMessage(error.message || '无法读取模型列表', true);
+  }
+}
+
+async function applyModelChoice() {
+  const id = modelPickerSession;
+  const choice = pickerChoice();
+  if (!id || id !== sessionId || !modelPicker.open || modelApply.disabled || !choice || modelSwitchSession) return;
+  modelSwitchSession = id;
+  modelReadSerial += 1;
+  modelReading = '';
+  updateComposer();
+  updateModelPickerControls();
+  setModelMessage('正在切换模型…');
+  try {
+    const result = await bridge.selectModel({
+      sessionId: id,
+      provider: choice.provider,
+      model: choice.model,
+      reasoningEffort: choice.reasoningEffort,
+    });
+    if (!result?.ok) throw new Error(result?.message || '切换失败，请重试');
+    if (id === sessionId) {
+      selectedModel = result.selected;
+      modelReadSerial += 1;
+      modelReading = '';
+    }
+    if (id === modelPickerSession) closeModelPicker();
+  } catch (error) {
+    if (id === modelPickerSession) setModelMessage(error.message || '切换失败，请重试', true);
+  } finally {
+    modelSwitchSession = '';
+    updateComposer();
+    if (modelPicker.open) updateModelPickerControls();
+  }
+}
+
 function updateComposer() {
   const selected = sessions.find((session) => session.id === sessionId);
   draft.disabled = !selected;
@@ -138,8 +297,9 @@ function updateComposer() {
   targetLabel.textContent = selected ? '发送到 ' + sessionTitle(selected) : '请选择会话';
   targetLabel.title = targetLabel.textContent;
   const sending = selected && submission(sessionId).sending;
-  send.disabled = !selected || sending || !draft.value.trim();
+  send.disabled = !selected || sending || modelSwitchSession === sessionId || !draft.value.trim();
   send.firstChild.textContent = sending ? '提交中 ' : '发送 ';
+  updateModelTrigger(selected);
   updateStatus();
 }
 
@@ -385,6 +545,7 @@ async function refreshSessions(epoch) {
       showEmpty(sessions.length ? '请选择一条会话继续。' : '暂无会话。可返回主窗口开始对话。');
     }
     updateComposer();
+    if (epoch === requestEpoch && sessionId) void refreshCurrentModel(sessionId);
   } catch {
     if (epoch === requestEpoch && !sessionId) {
       showEmpty('正在重连 DeepSeek Harness…');
@@ -641,6 +802,7 @@ async function changeMode(next, task = displayedProgressTask) {
   try {
     expanded = await bridge.setExpanded(next);
     document.body.dataset.mode = expanded ? 'expanded' : 'compact';
+    if (!expanded) closeModelPicker();
     pendingFailureReview = undefined;
     if (expanded) {
       applyListState(false);
@@ -687,6 +849,11 @@ function restart() {
 
 function selectSession(id) {
   if (id === sessionId) return;
+  closeModelPicker();
+  modelReadSerial += 1;
+  modelReading = '';
+  selectedModel = undefined;
+  lastUsedModel = undefined;
   if (pendingFailureReview?.sessionId !== id) pendingFailureReview = undefined;
   sessionId = id;
   revision = -1;
@@ -715,7 +882,8 @@ function acceptSubmission(id, state, requestId, original) {
 async function submit(event) {
   event.preventDefault();
   const text = draft.value.trim();
-  if (!text || !sessionId || !sessions.some((item) => item.id === sessionId)) return;
+  if (!text || !sessionId || modelSwitchSession === sessionId || !sessions.some((item) => item.id === sessionId))
+    return;
   const id = sessionId;
   const state = submission(id);
   if (state.sending) return;
@@ -753,7 +921,10 @@ function openHost(approvalId) {
 function visibility(next) {
   if (visible === next) return;
   visible = next;
-  if (!visible) pendingFailureReview = undefined;
+  if (!visible) {
+    pendingFailureReview = undefined;
+    closeModelPicker();
+  }
   if (visible) {
     if (compactSupported) {
       expanded = false;
@@ -798,6 +969,21 @@ sessionsNode.addEventListener(
   { passive: false },
 );
 document.getElementById('composer').addEventListener('submit', submit);
+modelTrigger.addEventListener('click', () => void openModelPicker());
+document.getElementById('model-close').addEventListener('click', closeModelPicker);
+modelPicker.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  closeModelPicker();
+});
+modelOptions.addEventListener('change', updateModelPickerControls);
+modelOptions.addEventListener('dblclick', () => void applyModelChoice());
+modelOptions.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    void applyModelChoice();
+  }
+});
+modelApply.addEventListener('click', () => void applyModelChoice());
 draft.addEventListener('input', () => {
   if (sessionId) {
     submission(sessionId).error = undefined;

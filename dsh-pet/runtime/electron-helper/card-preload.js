@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('cardBridge', {
   setProgressList: (open) => ipcRenderer.invoke('dsh-card:progress-list', open),
   setExpanded: (expanded) => ipcRenderer.invoke('dsh-card:expand', expanded),
   send: (message) => ipcRenderer.invoke('dsh-card:send', message),
+  model: (session) => ipcRenderer.invoke('dsh-card:model', session),
+  models: () => ipcRenderer.invoke('dsh-card:models'),
+  selectModel: (selection) => ipcRenderer.invoke('dsh-card:select-model', selection),
   dismiss: () => ipcRenderer.invoke('dsh-card:dismiss'),
   openHost: (target) => ipcRenderer.invoke('dsh-card:open-host', target),
   onVisibility: (listener) => {

@@ -13,15 +13,21 @@ import { handleCardRoutes } from './routes/card.ts';
 import { createFileLogger } from './log-file.ts';
 import { dirname, join } from 'node:path';
 import type { HostContext } from './plugin/context.ts';
+import type { CardModels } from './routes/card-model.ts';
 
 export const name = 'pet';
-export const inject = ['sessionController', 'webServer', 'workspaceRegistry'];
+export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'agents', 'agentDefaultModel'];
 
 export function apply(ctx: HostContext): void {
   if (process.platform !== 'win32') return;
   const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-pet', 'card.log'), base: ctx.logger });
   const cardFeed = createCardFeed({ ctx, log });
   const controller = ctx.sessionController;
+  const models: CardModels = {
+    controller,
+    defaultSelection: () => ctx.agentDefaultModel.currentSelection(),
+    liveSelection: (id) => ctx.agents.get(id)?.model.current(),
+  };
   const workspace = ctx.workspaceRegistry;
   const desktop = createCardDesktop(ctx, log);
   let helper: HelperProcess | undefined;
@@ -40,7 +46,7 @@ export function apply(ctx: HostContext): void {
             const url = new URL(request.url ?? '/', 'http://localhost');
             if (url.pathname.startsWith(ROUTE_SEGMENT + '/')) {
               const result = await handleCardRoutes(
-                { cardFeed, controller, desktop, workspace },
+                { cardFeed, controller, desktop, workspace, models },
                 {
                   rest: url.pathname.slice(ROUTE_SEGMENT.length + 1),
                   url,

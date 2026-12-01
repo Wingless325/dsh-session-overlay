@@ -3,6 +3,7 @@ import type { CardFeed, CardSessionInfo } from '../card-feed.ts';
 import type { CardDesktop } from '../card-desktop.ts';
 import type { RouteInput } from './types.ts';
 import type { RouteResult } from '../http.ts';
+import { handleCardModelRoutes, type CardModels } from './card-model.ts';
 import { failResult, invalidJson, methodNotAllowed, okResult } from './result.ts';
 
 export type SessionController = {
@@ -42,16 +43,21 @@ export async function handleCardRoutes(
     controller,
     desktop,
     workspace,
+    models,
   }: {
     cardFeed: CardFeed;
     controller?: SessionController;
     desktop?: CardDesktop;
     workspace?: ArchiveRegistry;
+    models?: CardModels;
   },
   input: RouteInput,
 ): Promise<RouteResult | undefined> {
   const signal = input.signal ?? AbortSignal.timeout(20_000);
   const isArchived = (id: string) => workspace?.archivedSessionIds.includes(id) ?? false;
+  if (input.rest === 'card-model' || input.rest === 'card-models') {
+    return handleCardModelRoutes(models, input, isArchived, signal);
+  }
   const archived = () => failResult('bad-request', '该会话已归档，请在主窗口取消归档后继续');
   if (input.rest === 'card-debug' && input.method === 'GET') {
     return okResult({ ...cardFeed.stats(), revision: cardFeed.snapshot().revision });

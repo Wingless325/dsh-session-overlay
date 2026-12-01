@@ -51,6 +51,9 @@ app.whenReady().then(() => {
   handle('dsh-card:progress-list', (open) => card.setProgressList(open === true));
   handle('dsh-card:expand', (expanded) => card.setExpanded(expanded === true));
   handle('dsh-card:send', (body) => request('card-send', undefined, body));
+  handle('dsh-card:model', (session) => request('card-model', { session }));
+  handle('dsh-card:models', () => request('card-models'));
+  handle('dsh-card:select-model', (body) => request('card-model', undefined, body));
   handle('dsh-card:dismiss', () => card.dismiss());
   handle('dsh-card:open-host', async (target) => {
     const navigation = target?.sessionId

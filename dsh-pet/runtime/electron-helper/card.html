@@ -56,7 +56,19 @@
     </main>
     <footer class="bottom">
       <div class="approval" id="approval" hidden></div>
-      <div class="target" id="target">请选择会话</div>
+      <div class="composer-context">
+        <div class="target" id="target">请选择会话</div>
+        <button
+          type="button"
+          id="model-trigger"
+          class="model-trigger"
+          aria-haspopup="dialog"
+          aria-controls="model-picker"
+          hidden
+        >
+          <span id="model-label">选择模型</span><span aria-hidden="true">▾</span>
+        </button>
+      </div>
       <form id="composer">
         <label class="sr-only" for="draft">输入消息</label>
         <textarea id="draft" rows="2" maxlength="32000" placeholder="选择会话以继续对话" disabled></textarea>
@@ -67,5 +79,17 @@
         <span class="shortcut">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </footer>
+    <dialog id="model-picker" aria-labelledby="model-picker-title">
+      <div class="model-picker-header">
+        <h2 id="model-picker-title">选择模型</h2>
+        <button type="button" id="model-close" aria-label="关闭模型选择">×</button>
+      </div>
+      <label class="sr-only" for="model-options">可用模型</label>
+      <select id="model-options" size="7" disabled></select>
+      <div class="model-picker-footer">
+        <span id="model-message" role="status"></span>
+        <button type="button" id="model-apply" disabled>切换</button>
+      </div>
+    </dialog>
   </body>
 </html>
