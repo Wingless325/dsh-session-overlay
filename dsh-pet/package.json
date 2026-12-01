@@ -1,6 +1,6 @@
 {
   "name": "dsh-card-overlay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Minimized DSH session overlay: collapses into a progress bar and expands into steps plus a message composer. Fork of dsh-pet with the pet features removed.",
   "keywords": [
     "dsh",
