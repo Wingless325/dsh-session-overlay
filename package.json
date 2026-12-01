@@ -1,0 +1,85 @@
+{
+  "name": "dsh-card-overlay",
+  "version": "0.1.1",
+  "description": "DSH 会话浮窗：最小化缩成进度条；展开显示思考、分析、写入、工具调用、授权与子代理，并可直接发消息。基于 dsh-pet 的代码改造，其宠物功能一概未用。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "session-overlay",
+    "floating-window",
+    "overlay",
+    "electron",
+    "cordis",
+    "react"
+  ],
+  "homepage": "https://github.com/Wingless325/dsh-card-overlay",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Wingless325/dsh-card-overlay.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Wingless325/dsh-card-overlay/issues"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./src/*": "./src/*",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "src",
+    "runtime/electron-helper",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch",
+    "prepack": "npm run bundle"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@electron-internal/extract-zip": "^1.0.5",
+    "@electron/get": "^5.1.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dshReleases": {
+        "0.2.1-rc.3": "compatible",
+        "0.2.2-alpha.2": "compatible",
+        "0.2.2-rc.1": "compatible"
+      }
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-session"
+      ],
+      "platform": "web"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/dsh-api-session-controller": "^0.2.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-session": "^0.2.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-workspace": "^0.2.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.2.0-rc.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.2.0",
+    "tsdown": "^0.8.0",
+    "typescript": "^5.5.0"
+  },
+  "author": "Wingless325"
+}

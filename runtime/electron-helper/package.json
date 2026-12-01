@@ -1,0 +1,7 @@
+{
+  "name": "dsh-card-overlay-electron-helper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "dsh-card-overlay desktop helper — Electron transparent overlay window",
+  "main": "main.js"
+}
