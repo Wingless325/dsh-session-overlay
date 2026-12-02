@@ -39,7 +39,9 @@ export function apply(ctx: HostContext): void {
     fs: ctx.get('fs'),
     maxImageBytes: ctx.get('attachments')?.imageLimits?.maxImageBytes,
   };
-  const desktop = createCardDesktop(ctx, log);
+  const desktop = createCardDesktop(ctx, log, (sessionId, viewedAt) => {
+    if (!workspace.archivedSessionIds.includes(sessionId)) cardFeed.readCompletions(sessionId, viewedAt);
+  });
   ctx.effect(() => desktop.onSelectionChange(cardFeed.invalidate), 'DSH 浮窗会话选择同步');
   const cardShortcut = createCardShortcut(ctx);
   let helper: HelperProcess | undefined;

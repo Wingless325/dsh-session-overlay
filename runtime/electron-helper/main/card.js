@@ -29,7 +29,7 @@ function createCardWindows() {
   const file = path.join(app.getPath('userData'), 'card-window.json');
   let win;
   let ready = false;
-  let minimized = false;
+  let desktopInBackground = false;
   let minimizeCycle = 0;
   let lastVisibility;
   let visibilityOverride;
@@ -201,7 +201,7 @@ function createCardWindows() {
   }
 
   function wantsVisibility() {
-    return visibilityOverride ?? minimized;
+    return visibilityOverride ?? desktopInBackground;
   }
 
   function updateVisibility() {
@@ -428,12 +428,12 @@ function createCardWindows() {
     if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
   }
 
-  function setDesktopState(nextMinimized, nextFullscreen) {
-    const newMinimization = nextMinimized && !minimized;
-    if (nextMinimized !== minimized) visibilityOverride = undefined;
-    minimized = nextMinimized;
+  function setDesktopState(background, nextFullscreen) {
+    const enteredBackground = background && !desktopInBackground;
+    if (background !== desktopInBackground) visibilityOverride = undefined;
+    desktopInBackground = background;
     fullscreen = nextFullscreen;
-    if (newMinimization) {
+    if (enteredBackground) {
       minimizeCycle += 1;
       if (win && !win.isDestroyed()) {
         if (listOpen) setProgressList(false);

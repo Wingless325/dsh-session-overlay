@@ -122,7 +122,7 @@ function apply(ctx: ClientContext): void {
     let unsubscribeApproval: (() => void) | undefined;
     let lastSent: string | undefined;
 
-    function activeSession(): { sessionId: string | null; sessionTitle: string } {
+    function activeSession(): { sessionId: string | null; sessionTitle: string; viewing: boolean } {
       const rows = ctx.sessions.list.getSnapshot().byId;
       const selected = ctx.uiWorkspace.selection?.getSnapshot();
       const retained = Object.values(rows).find((row) => (row.retainedBy?.mainView ?? 0) > 0);
@@ -132,7 +132,13 @@ function apply(ctx: ClientContext): void {
           ? null
           : (retained?.id ?? null);
       const row = sessionId ? rows[sessionId] : undefined;
-      return { sessionId, sessionTitle: row?.title || (row?.blank ? '新会话' : (row?.displayTitle ?? '')) };
+      return {
+        sessionId,
+        sessionTitle: row?.title || (row?.blank ? '新会话' : (row?.displayTitle ?? '')),
+        viewing: Boolean(
+          sessionId && !selected?.subagentAddress && document.visibilityState === 'visible' && document.hasFocus(),
+        ),
+      };
     }
 
     function stopApprovalFocus(): void {
@@ -192,7 +198,14 @@ function apply(ctx: ClientContext): void {
         const result = await fetch(ROUTE_SEGMENT + '/desktop-sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-DSH-Session-Card': 'desktop-v1' },
-          body: JSON.stringify({ ...selection, ack, receipt, interactions: interactions() }),
+          body: JSON.stringify({
+            sessionId: selection.sessionId,
+            sessionTitle: selection.sessionTitle,
+            viewedAt: selection.viewing ? Date.now() : undefined,
+            ack,
+            receipt,
+            interactions: interactions(),
+          }),
           signal: AbortSignal.timeout(3500),
           cache: 'no-store',
         });
@@ -245,6 +258,7 @@ function apply(ctx: ClientContext): void {
     const unsubscribeSelection = ctx.uiWorkspace.selection?.subscribe(publish);
     const unsubscribeInteractions = ctx.uiSession.sessionStatus.subscribe(wake);
     window.addEventListener('focus', wake);
+    window.addEventListener('blur', wake);
     document.addEventListener('visibilitychange', wake);
     wake();
     reschedule();
@@ -256,6 +270,7 @@ function apply(ctx: ClientContext): void {
       unsubscribeSelection?.();
       unsubscribeInteractions();
       window.removeEventListener('focus', wake);
+      window.removeEventListener('blur', wake);
       document.removeEventListener('visibilitychange', wake);
     };
   }, 'DSH 会话浮窗导航');

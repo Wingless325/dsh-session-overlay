@@ -64,6 +64,7 @@ let sessions = [];
 let sessionId = '';
 let revision = -1;
 let requestEpoch = 0;
+let watchingSessionEpoch;
 let refreshTimer;
 let interactionTimer;
 let pendingInteraction;
@@ -987,7 +988,14 @@ async function refreshSessions(epoch) {
       showEmpty(sessions.length ? '请选择一条会话继续。' : '暂无会话。可返回主窗口开始对话。');
     }
     updateComposer();
-    if (epoch === requestEpoch && sessionId) void refreshCurrentModel(sessionId);
+    if (epoch === requestEpoch && sessionId) {
+      if (watchingSessionEpoch !== epoch) {
+        watchingSessionEpoch = epoch;
+        void watchSession(epoch, sessionId, revision < 0 || pendingOutcomeReview?.sessionId === sessionId, -1);
+        void watchInteraction(epoch);
+      }
+      void refreshCurrentModel(sessionId);
+    }
   } catch {
     if (epoch === requestEpoch && !sessionId) {
       showEmpty('正在重连 DeepSeek Harness…');
@@ -1001,15 +1009,19 @@ async function refreshSessions(epoch) {
   }
 }
 
-async function watchSession(epoch, id, readHistory) {
+async function watchSession(epoch, id, readHistory, since = revision) {
   try {
-    const next = readHistory ? await bridge.history(id) : await bridge.state(id, revision);
+    const next = readHistory ? await bridge.history(id) : await bridge.state(id, since);
     if (epoch !== requestEpoch) return;
     if (next.ok === false || !Array.isArray(next.frames) || (next.sessionId && next.sessionId !== id)) {
       throw new Error(next.message || '会话读取失败');
     }
     reading = false;
     applySnapshot(next);
+    if (visible && expanded && Array.isArray(next.unreadCompletions)) {
+      const ids = next.unreadCompletions.filter((key) => !seenOutcomes.has(key));
+      if (ids.length) void markOutcomesRead({ sessionId: id, outcomeIds: ids }, ids);
+    }
     if (readHistory) {
       transcript.scrollTop = transcript.scrollHeight;
       if (pendingOutcomeReview?.sessionId === id) {
@@ -1067,19 +1079,21 @@ function hasUnreadOutcome(task) {
   );
 }
 
-async function acknowledgeOutcome(task) {
-  if (!task?.outcomeId) return;
-  const key = taskKey(task);
-  if (seenOutcomes.has(key)) return;
-  seenOutcomes.add(key);
+function acknowledgeOutcome(task) {
+  if (!task?.outcomeId || seenOutcomes.has(task.outcomeId)) return;
+  return markOutcomesRead({ sessionId: task.sessionId, outcomeId: task.outcomeId }, [task.outcomeId]);
+}
+
+async function markOutcomesRead(body, ids) {
+  for (const id of ids) seenOutcomes.add(id);
   if (visible && !expanded) renderProgress();
   try {
-    const result = await bridge.readOutcome({ sessionId: task.sessionId, outcomeId: task.outcomeId });
+    const result = await bridge.readOutcome(body);
     if (result?.ok) return;
   } catch {
     // An unconfirmed acknowledgement lets the badge return for retry.
   }
-  seenOutcomes.delete(key);
+  for (const id of ids) seenOutcomes.delete(id);
   if (visible && !expanded) renderProgress();
 }
 
@@ -1346,7 +1360,7 @@ async function changeMode(next, task) {
     if (expanded) {
       applyListState(false);
       const target = task ?? displayedProgressTask;
-      if (hasUnreadOutcome(target)) pendingOutcomeReview = target;
+      if (target?.phase === 'error' && hasUnreadOutcome(target)) pendingOutcomeReview = target;
       if (task && task.sessionId !== sessionId) {
         restart();
         await requestDesktopSelection(task.sessionId);
@@ -1382,10 +1396,6 @@ function restart() {
     return;
   }
   void refreshSessions(epoch);
-  if (sessionId) {
-    void watchSession(epoch, sessionId, revision < 0 || pendingOutcomeReview?.sessionId === sessionId);
-    void watchInteraction(epoch);
-  }
 }
 
 function selectSession(id) {

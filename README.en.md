@@ -1,6 +1,6 @@
 # dsh-session-overlay
 
-A floating session overlay for **DSH (DeepSeek Harness)**: minimize DSH and it collapses into a progress chip; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, subagents) and message it directly. The window can be dragged and resized, each mode remembers its own size, and it auto-hides while a fullscreen app is focused.
+A floating session overlay for **DSH (DeepSeek Harness)**: minimize DSH or close its main window to the system tray to show a progress chip; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, subagents) and message it directly. The window can be dragged and resized, each mode remembers its own size, and it auto-hides while a fullscreen app is focused.
 
 > Built on code from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (MIT License).
 > Straight up: its feature set is **basically useless** here — sprite animations, pet menu, bubbles, voice, balance, interactions, asset generation, none of it is used.
@@ -24,7 +24,7 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 
 ## What it does
 
-- **Progress chip when minimized**: while DSH is minimized, a compact card stays in the **bottom-left corner** by default (working / elapsed / current task summary / expand / close). The bottom-right is left for `dsh-pet`, so both can be installed without covering each other.
+- **Progress chip in the background**: when DSH is minimized or its main window is closed to the tray, a compact card stays in the **bottom-left corner** by default (working / elapsed / current task summary / expand / close). The bottom-right is left for `dsh-pet`, so both can be installed without covering each other.
 - **Show/hide shortcut**: toggle the overlay even while the main DSH window is open. Default **Ctrl+Alt+Shift+D**, configurable or disabled in *Settings → Session overlay*.
 - **Background question alerts**: when another session is waiting for your answer, the chip shows the number of pending questions; open the list and answer the right session directly.
 - **Expanded panel** (about 880×460 by default, minimum 620×340, draggable and resizable; the chip and the panel each remember their own size):
@@ -33,7 +33,7 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
   - Real-time updates through long polling (`/dsh-session-overlay-7340/card-state`, up to 15s hold);
   - The overlay follows the session currently shown in the main window. Switch sessions in either window and the other follows. You can also archive a session from the overlay, and expand a subagent to see its recent tool calls and results.
 - **Chat and attachments**: start a new session from the overlay, send text, images and files; past images can be opened in a preview. Enter sends, Shift+Enter inserts a newline.
-- **Unread result reminders**: completion or failure notices stay until you view or dismiss them, and survive a DSH restart.
+- **Unread result reminders**: completion and failure notices survive a DSH restart. Viewing a conversation in the main window or loading it in the expanded overlay clears its unread completions.
 - **Fully interactive**: drag the title bar to move, drag window edges to resize. An early version tried click-through, but it conflicts with drag/resize (once the pointer leaves, no events arrive and resizing only moves a few pixels), so it was removed — the overlay now always receives mouse input.
 - **Auto-hide in fullscreen**: when the foreground window fills the display (games / video / fullscreen apps), the overlay hides and comes back when you leave fullscreen.
 - **Pending work**: answer questions from the overlay, or choose "allow once" / "deny" for the tool approval DSH is showing.
@@ -69,7 +69,7 @@ npm pack --dry-run    # inspect the published contents (prepack bundles automati
 | `src/host/routes/card.ts` | `card-state` / `card-sessions` / `card-history` / `card-send` and friends |
 | `runtime/electron-helper/card-main.js` | Overlay process entry (card mode) |
 | `runtime/electron-helper/main/card.js` | Window creation, dragging, edge resizing, fullscreen hiding, geometry persistence |
-| `runtime/electron-helper/main/watch-desktop.ps1` | Minimized / fullscreen detection (JSON output) |
+| `runtime/electron-helper/main/watch-desktop.ps1` | Detection of minimized, tray-hidden, and fullscreen windows (JSON output) |
 | `runtime/electron-helper/card.html` + `card-*.js/css` | Overlay page (square corners, dark, no pet) |
 | `cordis.patch.yml` | Bundle mount declaration (entry id = package name) |
 | `scripts/smoke.mjs` | Static self-checks (no Electron / DSH required) |

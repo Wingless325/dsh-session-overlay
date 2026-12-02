@@ -75,7 +75,10 @@ check('窗口保持可交互', cardJs.includes('setIgnoreMouseEvents(false)') &&
 check('全屏隐藏逻辑', cardJs.includes('!fullscreen'));
 
 const watcher = readFileSync(path.join(root, 'runtime/electron-helper/main/watch-desktop.ps1'), 'utf8');
-check('watcher 输出 JSON', watcher.includes('"minimized"') && watcher.includes('"fullscreen"'));
+check(
+  'watcher 输出最小化、托盘隐藏和全屏状态',
+  watcher.includes('"minimized"') && watcher.includes('"hidden"') && watcher.includes('"fullscreen"'),
+);
 check('watcher 支持 -Once', watcher.includes('[switch]$Once'));
 
 const preload = readFileSync(path.join(root, 'runtime/electron-helper/card-preload.js'), 'utf8');

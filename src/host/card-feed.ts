@@ -537,6 +537,19 @@ export function createCardFeed({
     if (changedUnread || unread.has(key)) persistUnread();
   }
 
+  function readCompletions(sessionId: string, observed: number | readonly string[]): void {
+    let changed = false;
+    for (const item of unreadOutcomes()) {
+      if (item.sessionId !== sessionId || item.phase !== 'done') continue;
+      const seen = typeof observed === 'number' ? item.finishedAt <= observed : observed.includes(item.outcomeId);
+      if (seen && unread.delete(item.outcomeId)) changed = true;
+    }
+    if (changed) {
+      persistUnread();
+      invalidate();
+    }
+  }
+
   const cardSubmissions = new Set<string>();
 
   function noteSubmission(requestId: string) {
@@ -557,6 +570,9 @@ export function createCardFeed({
       stream: card?.stream ? { ...card.stream } : null,
       approvals: card?.view.approvals ?? [],
       subagents: card ? subagentsOf(card) : [],
+      unreadCompletions: unreadOutcomes()
+        .filter((item) => item.sessionId === id && item.phase === 'done')
+        .map((item) => item.outcomeId),
       submissions: card
         ? [
             ...Array.from(card.view.submissions.entries()).slice(-60),
@@ -747,12 +763,12 @@ export function createCardFeed({
     progress,
     outcomes: () => Array.from(outcomes.values()),
     unreadOutcomes,
+    readCompletions,
     readOutcome(sessionId: string, outcomeId: string): boolean {
       if (outcomes.get(outcomeId)?.sessionId !== sessionId) return false;
       if (unread.delete(outcomeId)) {
         persistUnread();
-        revision += 1;
-        for (const wake of waiters) wake();
+        invalidate();
       }
       return true;
     },

@@ -16,7 +16,11 @@ const SYNC_PATH = ROUTE_SEGMENT + '/desktop-sync';
 const TARGET_TTL = 20_000;
 const INTERACTION_TTL = 6_000;
 
-export function createCardDesktop(ctx: HostContext, log?: { info(message: string): void }) {
+export function createCardDesktop(
+  ctx: HostContext,
+  log?: { info(message: string): void },
+  onSessionViewed?: (sessionId: string, viewedAt: number) => void,
+) {
   let currentSessionId: string | null = null;
   let sessionTitle = '';
   let selectionRevision = 0;
@@ -53,6 +57,9 @@ export function createCardDesktop(ctx: HostContext, log?: { info(message: string
             }
             const nextId = body.sessionId || null;
             const nextTitle = typeof body.sessionTitle === 'string' ? body.sessionTitle.slice(0, 300) : '';
+            if (nextId && Number.isSafeInteger(body.viewedAt) && body.viewedAt > 0) {
+              onSessionViewed?.(nextId, Math.min(body.viewedAt, Date.now()));
+            }
             const changed = nextId !== currentSessionId || nextTitle !== sessionTitle || !connected;
             currentSessionId = nextId;
             sessionTitle = nextTitle;

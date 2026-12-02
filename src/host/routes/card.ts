@@ -277,13 +277,17 @@ export async function handleCardRoutes(
   if (input.rest === 'card-read-outcome') {
     if (input.method !== 'POST') return methodNotAllowed();
     try {
-      const { sessionId, outcomeId } = JSON.parse(input.body ?? '{}');
+      const { sessionId, outcomeId, outcomeIds } = JSON.parse(input.body ?? '{}');
+      if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 160 || isArchived(sessionId)) {
+        return failResult('bad-request', '找不到这条结果提醒');
+      }
       if (
-        typeof sessionId !== 'string' ||
-        typeof outcomeId !== 'string' ||
-        isArchived(sessionId) ||
-        !cardFeed.readOutcome(sessionId, outcomeId)
+        Array.isArray(outcomeIds) &&
+        outcomeIds.length <= 60 &&
+        outcomeIds.every((id) => typeof id === 'string' && id.length <= 255)
       ) {
+        cardFeed.readCompletions(sessionId, outcomeIds);
+      } else if (typeof outcomeId !== 'string' || !cardFeed.readOutcome(sessionId, outcomeId)) {
         return failResult('bad-request', '找不到这条结果提醒');
       }
       return okResult({ ok: true });

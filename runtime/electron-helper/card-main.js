@@ -173,8 +173,9 @@ app.whenReady().then(() => {
         return;
       }
       if (!state || typeof state !== 'object') return;
-      console.log('[DSH card] minimized=' + Boolean(state.minimized) + ' fullscreen=' + Boolean(state.fullscreen));
-      card.setDesktopState(state.minimized === true, state.fullscreen === true);
+      const background = state.minimized === true || state.hidden === true;
+      console.log('[DSH card] background=' + background + ' fullscreen=' + Boolean(state.fullscreen));
+      card.setDesktopState(background, state.fullscreen === true);
     });
     watcher.stderr.on('data', (chunk) => console.error('[DSH 会话浮窗] 窗口检测：' + String(chunk).trim()));
     watcher.on('error', (error) => console.error('[DSH 会话浮窗] 窗口检测启动失败：' + error.message));

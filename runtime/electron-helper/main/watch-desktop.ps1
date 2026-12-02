@@ -19,6 +19,11 @@ public static class DshWindowState {
     public RECT rcWork;
     public int dwFlags;
   }
+  private delegate bool EnumWindowCallback(IntPtr handle, IntPtr parameter);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
+  [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr handle, uint command);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr handle, System.Text.StringBuilder text, int size);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle, int command);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
@@ -28,6 +33,24 @@ public static class DshWindowState {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr handle, int flags);
   [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+  // Process.MainWindowHandle filters out hidden windows. The title and class also
+  // let us recover the main window when the watcher starts after DSH went to the tray.
+  public static IntPtr FindHiddenDesktopWindow(uint processId) {
+    IntPtr found = IntPtr.Zero;
+    var text = new System.Text.StringBuilder(512);
+    EnumWindows(delegate(IntPtr handle, IntPtr parameter) {
+      uint windowPid;
+      GetWindowThreadProcessId(handle, out windowPid);
+      if (windowPid != processId || IsWindowVisible(handle) || GetWindow(handle, 4) != IntPtr.Zero) return true;
+      if (GetClassName(handle, text, text.Capacity) == 0 || text.ToString() != "Chrome_WidgetWin_1") return true;
+      if (GetWindowText(handle, text, text.Capacity) == 0) return true;
+      if (!text.ToString().EndsWith("DeepSeek Harness", StringComparison.Ordinal)) return true;
+      found = handle;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
 }
 '@
 
@@ -40,15 +63,30 @@ $targets = @(
   }
 )
 $excluded = @('Shell_TrayWnd', 'Progman', 'WorkerW', 'Shell_SecondaryTrayWnd')
+$windowHandles = @{}
 
 function Get-DshState {
   $minimized = $false
+  $hidden = $false
   foreach ($target in $targets) {
     if ($target.HasExited) { continue }
     $target.Refresh()
     $handle = $target.MainWindowHandle
+    if ($handle -eq [IntPtr]::Zero) {
+      $handle = $windowHandles[$target.Id]
+      if ($null -eq $handle) { $handle = [IntPtr]::Zero }
+      $windowPid = [uint32]0
+      if ($handle -ne [IntPtr]::Zero -and [DshWindowState]::IsWindow($handle)) {
+        [void][DshWindowState]::GetWindowThreadProcessId($handle, [ref]$windowPid)
+      }
+      if ($windowPid -ne $target.Id) {
+        $handle = [DshWindowState]::FindHiddenDesktopWindow($target.Id)
+      }
+    }
     if ($handle -eq [IntPtr]::Zero) { continue }
-    if ([DshWindowState]::IsIconic($handle)) { $minimized = $true }
+    $windowHandles[$target.Id] = $handle
+    $hidden = -not [DshWindowState]::IsWindowVisible($handle)
+    $minimized = -not $hidden -and [DshWindowState]::IsIconic($handle)
     break
   }
 
@@ -76,7 +114,7 @@ function Get-DshState {
     }
   }
 
-  return ('{{"minimized":{0},"fullscreen":{1}}}' -f $minimized.ToString().ToLower(), $fullscreen.ToString().ToLower())
+  return ('{{"minimized":{0},"hidden":{1},"fullscreen":{2}}}' -f $minimized.ToString().ToLower(), $hidden.ToString().ToLower(), $fullscreen.ToString().ToLower())
 }
 
 if ($Minimize) {
