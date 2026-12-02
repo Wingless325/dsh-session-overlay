@@ -1,4 +1,5 @@
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
+import { desktopReplyTurn } from '../shared/card-reply.ts';
 import { registerShortcutSettings } from './shortcut-settings.ts';
 import type {
   CardInteraction,
@@ -27,6 +28,7 @@ type PendingInteraction = { key: string } & (
     }
   | {
       kind: 'question' | 'plan-review';
+      callId?: string;
       questions: readonly QuestionItem[];
       getSnapshot(): { channel: 'waterfall' | 'rpc' | 'none'; closed: boolean };
       answer(value: QuestionAnswer): Promise<void>;
@@ -39,6 +41,7 @@ type Navigation = {
   toolName?: string;
   reason?: string;
   approvalMatch?: boolean;
+  question?: { callId?: string; key?: string };
   expiresAt: number;
 };
 type ClientContext = {
@@ -87,7 +90,7 @@ function apply(ctx: ClientContext): void {
       if (pending.kind !== 'question' && pending.kind !== 'plan-review') return undefined;
       const state = pending.getSnapshot?.();
       if (!state || state.closed || state.channel === 'none') return undefined;
-      return { key: pending.key, kind: 'question', sessionId: sessionId, questions: pending.questions };
+      return { key: pending.key, kind: 'question', sessionId, callId: pending.callId, questions: pending.questions };
     }
 
     function interactions(): CardInteraction[] {
@@ -122,25 +125,30 @@ function apply(ctx: ClientContext): void {
     let unsubscribeApproval: (() => void) | undefined;
     let lastSent: string | undefined;
 
-    function viewingLatestReply(): boolean {
-      if (document.visibilityState !== 'visible' || !document.hasFocus()) return false;
-      const selector = '[data-conversation-scroll] [data-chat-following-tail] [data-chat-flow]';
-      for (const flow of document.querySelectorAll<HTMLElement>(selector)) {
-        const scroller = flow.closest<HTMLElement>('[data-conversation-scroll]');
-        if (!scroller?.getClientRects().length) continue;
-        const replies = flow.querySelectorAll<HTMLElement>(
+    function visibleReplies(sessionId: string): string[] {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return [];
+      const seen = new Set<string>();
+      for (const scroller of document.querySelectorAll<HTMLElement>('[data-conversation-scroll]:not([hidden]):not([hidden] *)')) {
+        const conversation = scroller.closest<HTMLElement>('[data-conversation-session]');
+        if (conversation?.dataset.conversationSession !== sessionId || scroller.closest('[inert]') || !scroller.getClientRects().length) continue;
+        const viewport = scroller.getBoundingClientRect();
+        const completed = new Set(Array.from(scroller.querySelectorAll<HTMLElement>('[data-chat-flow-kind="turn-tail"][data-chat-turn]'),
+          (row) => row.dataset.chatTurn));
+        const replies = scroller.querySelectorAll<HTMLElement>(
           '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]):not([data-turn-process-hidden]):not([hidden]):not([hidden] *)',
         );
-        const latest = Array.from(replies).reverse().find((item) => item.getClientRects().length > 0);
-        if (!latest) continue;
-        const viewport = scroller.getBoundingClientRect();
-        const reply = latest.getBoundingClientRect();
-        if (reply.height > 0 && reply.bottom > viewport.top && reply.bottom <= viewport.bottom + 2) return true;
+        for (const row of replies) {
+          const key = row.dataset.chatNodeKey;
+          const turn = desktopReplyTurn(key);
+          if (!key || turn === undefined || turn !== row.dataset.chatTurn || !completed.has(turn)) continue;
+          const reply = row.getBoundingClientRect();
+          if (reply.height > 0 && reply.bottom > viewport.top && reply.bottom <= viewport.bottom + 2) seen.add(key);
+        }
       }
-      return false;
+      return Array.from(seen).slice(-60);
     }
 
-    function activeSession(): { sessionId: string | null; sessionTitle: string; viewing: boolean } {
+    function activeSession(): { sessionId: string | null; sessionTitle: string; viewedReplies: string[] } {
       const rows = ctx.sessions.list.getSnapshot().byId;
       const selected = ctx.uiWorkspace.selection?.getSnapshot();
       const retained = Object.values(rows).find((row) => (row.retainedBy?.mainView ?? 0) > 0);
@@ -153,7 +161,7 @@ function apply(ctx: ClientContext): void {
       return {
         sessionId,
         sessionTitle: row?.title || (row?.blank ? '新会话' : (row?.displayTitle ?? '')),
-        viewing: Boolean(sessionId && !selected?.subagentAddress && viewingLatestReply()),
+        viewedReplies: sessionId && !selected?.subagentAddress ? visibleReplies(sessionId) : [],
       };
     }
 
@@ -165,20 +173,25 @@ function apply(ctx: ClientContext): void {
       unsubscribeApproval = undefined;
     }
 
-    function focusApproval(target: Navigation): void {
+    function focusPending(target: Navigation): void {
       stopApprovalFocus();
       function reveal(): boolean {
-        const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-approval-key]'));
         if (activeSession().sessionId !== target.sessionId) return false;
         const pending = ctx.uiSession.sessionStatus.getSnapshot().get(target.sessionId)?.pendingInteraction;
-        if (
-          pending?.kind !== 'approval' ||
-          (target.callId && pending.callId !== target.callId) ||
-          (!target.callId &&
-            (pending.callId || pending.toolName !== target.toolName || pending.reason !== target.reason))
-        )
-          return false;
-        const card = cards.find((node) => node.dataset.approvalKey === pending.key);
+        if (!pending) return false;
+        let attribute: string;
+        if (target.question) {
+          if (pending.kind === 'approval') return false;
+          if (target.question.callId ? pending.callId !== target.question.callId :
+              target.question.key && pending.key !== target.question.key) return false;
+          attribute = pending.kind === 'plan-review' ? 'data-plan-review-key' : 'data-question-key';
+        } else {
+          if (pending.kind !== 'approval' || (target.callId ? pending.callId !== target.callId :
+            pending.callId || pending.toolName !== target.toolName || pending.reason !== target.reason)) return false;
+          attribute = 'data-approval-key';
+        }
+        const card = Array.from(document.querySelectorAll<HTMLElement>('[' + attribute + ']'))
+          .find((node) => node.getAttribute(attribute) === pending.key && node.getClientRects().length > 0);
         if (!card) return false;
         card.scrollIntoView({ block: 'center' });
         card.tabIndex = -1;
@@ -192,7 +205,7 @@ function apply(ctx: ClientContext): void {
           subtree: true,
           childList: true,
           attributes: true,
-          attributeFilter: ['data-approval-key'],
+          attributeFilter: ['data-approval-key', 'data-question-key', 'data-plan-review-key'],
         });
         unsubscribeApproval = ctx.uiSession.sessionStatus.subscribe(reveal);
         // DSH renders one native approval at a time. Wait for the selected request to become visible.
@@ -217,8 +230,7 @@ function apply(ctx: ClientContext): void {
           body: JSON.stringify({
             sessionId: selection.sessionId,
             sessionTitle: selection.sessionTitle,
-            // Give the native timeline time to commit a just-completed turn before acknowledging it.
-            viewedAt: selection.viewing ? Date.now() - 1500 : undefined,
+            viewedReplies: selection.viewedReplies,
             ack,
             receipt,
             interactions: interactions(),
@@ -246,7 +258,7 @@ function apply(ctx: ClientContext): void {
             return;
           }
           navigating = target.id;
-          if (target.approvalMatch) focusApproval(target);
+          if (target.approvalMatch || target.question) focusPending(target);
           ack = target.id;
           again = true;
         }

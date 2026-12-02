@@ -30,6 +30,7 @@
       </div>
       <div class="progress-task" id="progress-task" hidden>
         <span id="progress-title"></span>
+        <button type="button" id="progress-mutes" class="progress-chip" aria-expanded="false" aria-controls="progress-list" hidden></button>
         <button type="button" id="progress-subagents" class="progress-chip" hidden></button>
         <button type="button" id="progress-other" class="progress-chip" aria-expanded="false" aria-controls="progress-list" hidden></button>
         <button type="button" id="progress-pending" class="progress-chip" aria-expanded="false" aria-controls="progress-list" hidden></button>
@@ -39,6 +40,7 @@
     </section>
     <section class="progress-list" id="progress-list" aria-labelledby="progress-list-heading" data-hit hidden>
       <header><strong id="progress-list-heading">任务进度</strong><button type="button" id="progress-list-close">收起</button></header>
+      <p id="progress-mute-status" class="mute-manager-status" role="status" hidden></p>
       <ul id="progress-list-rows"></ul>
     </section>
     <header class="titlebar" data-hit>
@@ -56,12 +58,22 @@
     </header>
     <div id="desktop-status" class="desktop-status" role="status" hidden>主界面正在重连，暂时无法切换会话或处理请求</div>
     <main class="transcript" id="transcript" aria-label="会话记录" tabindex="0" data-hit>
+      <div id="history-controls" class="history-controls" hidden>
+        <button id="load-older" type="button">加载更早消息</button>
+        <span id="history-status" role="status"></span>
+      </div>
       <div class="messages" id="messages"></div>
     </main>
+    <div id="latest-controls" class="latest-controls" data-hit hidden><button id="jump-latest" type="button">回到最新</button></div>
     <footer class="bottom" data-hit>
       <div class="approval" id="approval" hidden></div>
+      <div id="session-switch-error" class="session-switch-error" hidden>
+        <span id="session-switch-message" role="status"></span>
+        <button id="session-switch-retry" type="button">重试切换</button>
+      </div>
       <div class="composer-context">
         <div class="target" id="target">请选择会话</div>
+        <button type="button" id="session-mute" hidden>静音 30 分钟</button>
         <button
           type="button"
           id="model-trigger"
@@ -82,9 +94,28 @@
       </form>
       <div class="footer-row">
         <span class="status" id="status" role="status">正在连接</span>
+        <button type="button" id="mute-manager-open" aria-haspopup="dialog" aria-controls="mute-manager" hidden>静音管理</button>
+        <button type="button" id="queue-open" aria-haspopup="dialog" aria-controls="queue-dialog" disabled>排队消息</button>
         <span class="shortcut">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </footer>
+    <dialog id="mute-manager" aria-labelledby="mute-manager-title" data-hit>
+      <div class="model-picker-header">
+        <h2 id="mute-manager-title">静音管理</h2>
+        <button type="button" id="mute-manager-close" aria-label="关闭静音管理" autofocus>×</button>
+      </div>
+      <p class="mute-manager-note">静音仅暂停该会话的 Windows 通知。</p>
+      <p id="mute-manager-status" class="mute-manager-status" role="status" hidden></p>
+      <ul id="mute-manager-rows"></ul>
+    </dialog>
+    <dialog id="queue-dialog" aria-labelledby="queue-title" data-hit>
+      <div class="model-picker-header">
+        <h2 id="queue-title">排队消息</h2>
+        <button type="button" id="queue-close" aria-label="关闭排队消息" autofocus>×</button>
+      </div>
+      <p id="queue-status" role="status"></p>
+      <ol id="queue-items"></ol>
+    </dialog>
     <dialog id="outcome-dialog" aria-labelledby="outcome-title" data-hit>
       <div class="model-picker-header">
         <h2 id="outcome-title">回合结果</h2>

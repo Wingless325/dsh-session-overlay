@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Notification, screen, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
@@ -8,12 +8,15 @@ const { createBridge } = require('./main/bridge.js');
 const { createCardWindows } = require('./main/card.js');
 const { createDisplaySettings } = require('./main/display-settings.js');
 const { createReopenShortcut } = require('./main/shortcut.js');
+const { createFollowNotifications } = require('./main/follow-notifications.js');
+const { createSessionMutes } = require('./main/session-mutes.js');
 const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('./host-liveness.js');
 
 const hostPid = parseHostPid(process.env.DSH_PET_HOST_PID);
 const desktopPid = parseHostPid(process.env.DSH_CARD_DESKTOP_PID);
 app.setName('dsh-session-overlay-electron-helper');
-app.setAppUserModelId('com.dsh.session.overlay');
+// Use the installed DSH Start Menu identity so Windows can deliver its plugin notifications.
+app.setAppUserModelId('electron.app.DeepSeek Harness');
 
 for (const stream of [process.stdout, process.stderr]) {
   stream.on('error', (error) => {
@@ -24,11 +27,36 @@ for (const stream of [process.stdout, process.stderr]) {
 app.whenReady().then(() => {
   const bridge = createBridge({ isBridge: true, prefix: 'dsh-session-overlay-bridge:' });
   const callback = bridge.startCallback();
-  const card = createCardWindows();
+  const card = createCardWindows(reportVisibility);
+  let wantedVisibility;
+  let reportedVisibility;
+  let reportingVisibility = false;
   const shortcut = createReopenShortcut(globalShortcut, app.getPath('userData'), card.toggleVisibility);
   let shortcutTimer;
   let shortcutReceipt;
   const display = createDisplaySettings(app.getPath('userData'), screen);
+  const sessionMutes = createSessionMutes(app.getPath('userData'));
+  const notifications = createFollowNotifications({
+    isMuted: sessionMutes.isMuted,
+    readProgress: (since) => request('card-progress', { since }, undefined, 11_000),
+    settings: display.state,
+    notify(content, target) {
+      if (!Notification.isSupported()) return;
+      const toast = new Notification(content);
+      toast.once('click', () => {
+        if (quitting) return;
+        if (target.outcomeId) {
+          card.openOutcome(target);
+          return;
+        }
+        void openHost(target).then((result) => {
+          if (!result.ok && (target.question || target.approvalId)) return openHost({ sessionId: target.sessionId });
+        }).catch(() => {});
+      });
+      toast.once('failed', (_event, error) => console.warn('[DSH 会话浮窗] Windows 通知未送达：' + error));
+      toast.show();
+    },
+  });
   let pauseTimer;
   let activityTimer;
   let activityEpoch = 0;
@@ -45,6 +73,43 @@ app.whenReady().then(() => {
     );
     if (result.status >= 500) throw new Error('会话服务暂不可用');
     return JSON.parse(result.body);
+  }
+
+  function reportVisibility(status) {
+    wantedVisibility = status;
+    void flushVisibility();
+  }
+
+  async function flushVisibility() {
+    if (quitting || reportingVisibility || wantedVisibility === reportedVisibility) return;
+    const visibility = wantedVisibility;
+    reportingVisibility = true;
+    try {
+      const result = await request('card-shortcut-sync', undefined, { visibility }, 3500);
+      if (result?.ok) reportedVisibility = visibility;
+    } catch {
+      // The regular settings sync retries the latest status after reconnect.
+    } finally {
+      reportingVisibility = false;
+    }
+    if (reportedVisibility === visibility && wantedVisibility !== visibility) void flushVisibility();
+  }
+
+  function showTestNotification() {
+    const unavailable = { ok: false, reason: 'notification-unavailable' };
+    if (!Notification.isSupported()) return Promise.resolve(unavailable);
+    return new Promise((resolve) => {
+      const toast = new Notification({ title: '会话浮窗测试通知', body: display.state().privacy ? '' : '这是一条手动发送的测试通知。' });
+      function finish(result) {
+        clearTimeout(timer);
+        toast.removeAllListeners();
+        resolve(result);
+      }
+      const timer = setTimeout(() => { finish(unavailable); toast.close(); }, 3000);
+      toast.once('show', () => finish({ ok: true }));
+      toast.once('failed', () => finish(unavailable));
+      try { toast.show(); } catch { finish(unavailable); }
+    });
   }
 
   async function watchActivity(epoch, since) {
@@ -77,6 +142,7 @@ app.whenReady().then(() => {
       if (mode !== 'background') void watchActivity(activityEpoch, -1);
     }
     card.setDisplaySettings(current);
+    notifications.refreshSettings();
     if (current.pauseUntil) {
       pauseTimer = setTimeout(applyDisplaySettings, Math.max(1, current.pauseUntil - Date.now()));
     }
@@ -95,9 +161,11 @@ app.whenReady().then(() => {
         },
         15_000,
       );
+      void flushVisibility();
       const command = result?.command;
       if (!quitting && command && command.expiresAt > Date.now() && command.id !== shortcutReceipt?.id) {
-        const result = command.display ? display.change(command.display) : shortcut.change(command.accelerator);
+        const result = command.testNotification ? await showTestNotification() :
+          command.recoverWindow ? card.recoverWindow() : command.display ? display.change(command.display) : shortcut.change(command.accelerator);
         shortcutReceipt = { id: command.id, ...result };
         if (command.display && result.ok) applyDisplaySettings();
       }
@@ -120,15 +188,23 @@ app.whenReady().then(() => {
   handle('dsh-card:select-session', (sessionId) => request('card-select-session', undefined, { sessionId }, 8000));
   handle('dsh-card:outcome', (session, outcome) => request('card-outcome', { session, outcome }, undefined, 22_000));
   handle('dsh-card:check-files', (body) => request('card-check-files', undefined, body));
-  handle('dsh-card:history', (session) => request('card-history', { session }));
+  handle('dsh-card:history', (session, before) => request('card-history', { session, ...(before === undefined ? {} : { before }) }));
   handle('dsh-card:subagent', (session, child) => request('card-subagent', { session, child }));
   handle('dsh-card:state', (session, since) => request('card-state', { session, since }));
   handle('dsh-card:progress', (since) => request('card-progress', { since }, undefined, 11_000));
+  handle('dsh-card:follow-task', (task) => notifications.setTarget(task));
+  handle('dsh-card:session-mutes', () => sessionMutes.list());
+  handle('dsh-card:session-mute', (sessionId, muted) => sessionMutes.change(sessionId, muted));
   handle('dsh-card:progress-list', (open) => card.setProgressList(open === true));
   handle('dsh-card:expand', (expanded) => card.setExpanded(expanded === true));
   handle('dsh-card:read-outcome', (body) => request('card-read-outcome', undefined, body));
   handle('dsh-card:new-session', (sessionId) => request('card-new-session', undefined, { sessionId }));
   handle('dsh-card:image', (query) => request('card-image', query));
+  handle('dsh-card:copy-tool-error', (text) => {
+    if (typeof text !== 'string' || !text || text.length > 4_001) return false;
+    clipboard.writeText(text);
+    return true;
+  });
   ipcMain.handle('dsh-card:pick-files', async (event, sessionId) => {
     if (!card.owns(event.senderFrame)) throw new Error('会话浮窗已关闭');
     const owner = BrowserWindow.fromWebContents(event.sender);
@@ -147,6 +223,8 @@ app.whenReady().then(() => {
     }
     return results;
   });
+  handle('dsh-card:queue', (session) => request('card-queue', { session }));
+  handle('dsh-card:withdraw', (body) => request('card-queue', undefined, body));
   handle('dsh-card:send', (body) => request('card-send', undefined, body));
   handle('dsh-card:interaction', (session) => request('card-interaction', { session }));
   handle('dsh-card:decide', (body) => request('card-interaction', undefined, body, 8_000));
@@ -163,12 +241,12 @@ app.whenReady().then(() => {
   handle('dsh-card:resize-start', (edge, x, y) => card.startResize(edge, x, y));
   handle('dsh-card:resize-move', (x, y) => card.moveResize(x, y));
   handle('dsh-card:resize-end', () => card.endResize());
-  handle('dsh-card:open-host', async (target) => {
+  async function openHost(target) {
     const navigation = target?.sessionId
       ? await request('card-open', undefined, target).catch(() => undefined)
       : undefined;
-    if (target?.approvalId && !navigation?.ok) {
-      return { ok: false, message: navigation?.message || '无法定位这条授权请求' };
+    if ((target?.approvalId || target?.question) && !navigation?.ok) {
+      return { ok: false, message: navigation?.message || '无法定位这条待处理请求' };
     }
     try {
       await shell.openExternal('dsh://open');
@@ -178,7 +256,8 @@ app.whenReady().then(() => {
     }
     card.dismiss();
     return { ok: true };
-  });
+  }
+  handle('dsh-card:open-host', openHost);
 
   let watcher;
   let restart;
@@ -223,11 +302,11 @@ app.whenReady().then(() => {
       if (!state || typeof state !== 'object') return;
       const background = state.minimized === true || state.hidden === true || state.unfocused === true;
       console.log('[DSH card] background=' + background + ' fullscreen=' + Boolean(state.fullscreen));
-      const point = state.fullscreenPoint;
-      const fullscreenDisplay = state.fullscreen === true && Number.isFinite(point?.x) && Number.isFinite(point?.y)
-        ? screen.getDisplayNearestPoint(screen.screenToDipPoint(point)).id
-        : undefined;
-      card.setDesktopState(background, state.fullscreen === true, fullscreenDisplay);
+      const points = Array.isArray(state.fullscreenPoints) ? state.fullscreenPoints : [state.fullscreenPoint];
+      const fullscreenDisplays = points.filter((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y))
+        .map((point) => screen.getDisplayNearestPoint(screen.screenToDipPoint(point)).id);
+      const desktopWindow = state.hidden === true ? 'tray' : state.minimized === true ? 'minimized' : 'visible';
+      card.setDesktopState(background, state.fullscreen === true, fullscreenDisplays, desktopWindow);
     });
     watcher.stderr.on('data', (chunk) => console.error('[DSH 会话浮窗] 窗口检测：' + String(chunk).trim()));
     watcher.on('error', (error) => console.error('[DSH 会话浮窗] 窗口检测启动失败：' + error.message));
@@ -252,6 +331,7 @@ app.whenReady().then(() => {
     clearTimeout(activityTimer);
     clearTimeout(pauseTimer);
     shortcut.dispose();
+    notifications.dispose();
     watcher?.kill();
     card.destroy();
     callback.close();

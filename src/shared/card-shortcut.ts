@@ -24,13 +24,27 @@ export type ShortcutState = { accelerator: string | null; defaultAccelerator: st
 
 export const displayModes = ['background', 'running', 'pending'] as const;
 export type DisplayMode = (typeof displayModes)[number];
-export type DisplaySettings = { mode: DisplayMode; pauseUntil: number | null; displayId: string | null; privacy: boolean };
-export type DisplayChange = { mode: DisplayMode } | { paused: boolean } | { displayId: string | null } | { privacy: boolean };
+const notificationModes = ['off', 'important', 'followed'] as const;
+export type NotificationMode = (typeof notificationModes)[number];
+export function isNotificationMode(value: unknown): value is NotificationMode {
+  return notificationModes.some((mode) => mode === value);
+}
+
+export type DisplaySettings = { mode: DisplayMode; pauseUntil: number | null; displayId: string | null; privacy: boolean; notificationMode: NotificationMode };
+export type DisplayChange = { mode: DisplayMode } | { paused: boolean } | { displayId: string | null } | { privacy: boolean } | { notificationMode: NotificationMode };
+const overlayVisibilityValues = ['visible', 'paused', 'fullscreen', 'desktop-active', 'dismissed', 'waiting-running', 'waiting-pending'] as const;
+export type OverlayVisibility = (typeof overlayVisibilityValues)[number];
+
+export function isOverlayVisibility(value: unknown): value is OverlayVisibility {
+  return overlayVisibilityValues.some((status) => status === value);
+}
+
 export type OverlaySettings = ShortcutState & {
+  visibility?: OverlayVisibility;
   display: DisplaySettings;
   displays: { id: string; label: string; primary: boolean }[];
 };
-export type OverlayChange = { accelerator: string | null } | { display: DisplayChange };
+export type OverlayChange = { accelerator: string | null } | { display: DisplayChange } | { testNotification: true } | { recoverWindow: true };
 
 export function isDisplayMode(value: unknown): value is DisplayMode {
   return displayModes.some((mode) => mode === value);

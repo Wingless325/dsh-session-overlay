@@ -25,14 +25,17 @@ function clampToWorkArea(bounds, area, minWidth = MIN_WIDTH, minHeight = MIN_HEI
   };
 }
 
-function createCardWindows() {
+function createCardWindows(onVisibilityStatus) {
   const file = path.join(app.getPath('userData'), 'card-window.json');
   let win;
   let ready = false;
   let desktopInBackground = false;
+  let desktopWindow = 'visible';
   let minimizeCycle = 0;
   let lastVisibility;
   let visibilityOverride;
+  let pendingOutcome;
+  let locatingWindow = false;
   let saveTimer;
   let expanded = false;
   let listOpen = false;
@@ -47,7 +50,7 @@ function createCardWindows() {
   let interactive = false;
   let dragging;
   let fullscreen = false;
-  let fullscreenDisplay;
+  let fullscreenDisplays = [];
   let displaySettings = { mode: 'background', pauseUntil: null, displayId: null, privacy: false };
   let activity = { running: false, pending: false };
 
@@ -104,7 +107,7 @@ function createCardWindows() {
   }
 
   function blocksFullscreen() {
-    return fullscreen && (fullscreenDisplay === undefined || currentDisplay().id === fullscreenDisplay);
+    return fullscreen && (!fullscreenDisplays.length || fullscreenDisplays.includes(currentDisplay().id));
   }
 
   function isManaged(bounds) {
@@ -220,29 +223,60 @@ function createCardWindows() {
   }
 
   function publishVisibility() {
-    const state = { visible: win.isVisible(), expanded, listOpen, minimizeCycle, compactPrivacy: displaySettings.privacy };
+    const visible = win.isVisible();
+    const outcome = visible && expanded ? pendingOutcome : undefined;
+    const state = { visible, expanded, listOpen, minimizeCycle, desktopWindow, compactPrivacy: displaySettings.privacy,
+      displayMode: displaySettings.mode,
+      ...(outcome ? { outcome } : {}) };
     const signature = JSON.stringify(state);
-    if (signature === lastVisibility) return;
+    if (signature === lastVisibility && !outcome) return;
     lastVisibility = signature;
+    if (outcome) {
+      pendingOutcome = undefined;
+      visibilityOverride = true;
+    }
     win.webContents.send('dsh-card:visibility', state);
+    if (outcome) win.focus();
   }
 
   function wantsVisibility() {
     const modeAllows = displaySettings.mode === 'background' || activity[displaySettings.mode];
-    return visibilityOverride ?? (desktopInBackground && !displaySettings.pauseUntil && (modeAllows || expanded));
+    return Boolean(pendingOutcome) || locatingWindow || (visibilityOverride ?? (desktopInBackground && !displaySettings.pauseUntil && (modeAllows || expanded)));
+  }
+
+  function visibilityStatus() {
+    if (visibilityOverride === false && !pendingOutcome && !locatingWindow) return 'dismissed';
+    if (displaySettings.pauseUntil && visibilityOverride !== true && !pendingOutcome && !locatingWindow) return 'paused';
+    if (blocksFullscreen()) return 'fullscreen';
+    if (wantsVisibility()) return 'visible';
+    if (!desktopInBackground) return 'desktop-active';
+    return displaySettings.mode === 'running' ? 'waiting-running' : 'waiting-pending';
   }
 
   function updateVisibility() {
-    const visible = wantsVisibility() && !blocksFullscreen();
+    const status = visibilityStatus();
+    onVisibilityStatus?.(status);
+    const visible = status === 'visible';
     if (!win || win.isDestroyed()) {
       if (visible) create();
       return;
     }
     if (!ready) return;
+    if (visible && pendingOutcome && !expanded) {
+      setExpanded(true);
+      return;
+    }
     if (visible) {
       if (!win.isVisible()) {
         keepInWorkArea();
         win.showInactive();
+      }
+      if (pendingOutcome) publishVisibility();
+      if (locatingWindow) {
+        locatingWindow = false;
+        visibilityOverride = true;
+        saveBounds(true, true);
+        win.focus();
       }
     } else if (win.isVisible()) {
       finishGestures();
@@ -461,15 +495,16 @@ function createCardWindows() {
     if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
   }
 
-  function setDesktopState(background, nextFullscreen, displayId) {
+  function setDesktopState(background, nextFullscreen, displayIds = [], nextDesktopWindow = 'visible') {
     const enteredBackground = background && !desktopInBackground;
     if (background !== desktopInBackground) visibilityOverride = undefined;
     desktopInBackground = background;
+    desktopWindow = nextDesktopWindow;
     fullscreen = nextFullscreen;
-    fullscreenDisplay = displayId;
+    fullscreenDisplays = displayIds;
     if (enteredBackground) {
       minimizeCycle += 1;
-      if (win && !win.isDestroyed()) {
+      if (win && !win.isDestroyed() && !locatingWindow) {
         if (listOpen) setProgressList(false);
         setExpanded(false);
       }
@@ -501,7 +536,36 @@ function createCardWindows() {
     updateVisibility();
   }
 
+  function openOutcome(target) {
+    pendingOutcome = target;
+    updateVisibility();
+  }
+
+  function recoverWindow() {
+    const pinned = pinnedDisplay();
+    const preferred = pinned ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const other = fullscreen && fullscreenDisplays.includes(preferred.id) && !pinned
+      ? screen.getAllDisplays().find((display) => !fullscreenDisplays.includes(display.id)) : undefined;
+    const area = (other ?? preferred).workArea;
+    finishGestures();
+    if (listOpen) setProgressList(false);
+    const size = expanded ? expandedSize : compactSize;
+    const minWidth = expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH;
+    const minHeight = expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT;
+    const bounds = clampToWorkArea({ ...size, x: area.x + 24, y: area.y + area.height - size.height - 24 }, area, minWidth, minHeight);
+    locatingWindow = true;
+    if (win && !win.isDestroyed()) {
+      applyBounds(bounds, minWidth, minHeight, true, area);
+      saveBounds(true, true);
+    } else compactPosition = bounds;
+    const deferred = blocksFullscreen();
+    updateVisibility();
+    return { ok: true, deferred };
+  }
+
   function dismiss() {
+    locatingWindow = false;
+    pendingOutcome = undefined;
     visibilityOverride = false;
     updateVisibility();
   }
@@ -524,6 +588,8 @@ function createCardWindows() {
     setInteractive,
     setExpanded,
     toggleVisibility,
+    openOutcome,
+    recoverWindow,
     startDrag,
     moveDrag,
     endDrag,

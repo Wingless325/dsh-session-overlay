@@ -16,13 +16,34 @@ const interactionStatus = document.getElementById('interaction-status');
 const interactionActions = document.getElementById('interaction-actions');
 const transcript = document.getElementById('transcript');
 const messages = document.getElementById('messages');
+const historyControls = document.getElementById('history-controls');
+const loadOlder = document.getElementById('load-older');
+const historyStatus = document.getElementById('history-status');
+const latestControls = document.getElementById('latest-controls');
+const jumpLatest = document.getElementById('jump-latest');
+const queueOpen = document.getElementById('queue-open');
+const queueDialog = document.getElementById('queue-dialog');
+const queueItems = document.getElementById('queue-items');
+const queueStatus = document.getElementById('queue-status');
 const draft = document.getElementById('draft');
 const send = document.getElementById('send');
 const newSessionButton = document.getElementById('new-session');
 const pickFilesButton = document.getElementById('pick-files');
 const draftFiles = document.getElementById('draft-files');
 const status = document.getElementById('status');
+const sessionSwitchError = document.getElementById('session-switch-error');
+const sessionSwitchMessage = document.getElementById('session-switch-message');
+const sessionSwitchRetry = document.getElementById('session-switch-retry');
 const targetLabel = document.getElementById('target');
+const sessionMute = document.getElementById('session-mute');
+const muteManagerOpen = document.getElementById('mute-manager-open');
+const muteManager = document.getElementById('mute-manager');
+const muteManagerRows = document.getElementById('mute-manager-rows');
+const muteManagerStatus = document.getElementById('mute-manager-status');
+const muteManagerClose = document.getElementById('mute-manager-close');
+const progressMuteStatus = document.getElementById('progress-mute-status');
+const muteSupported = typeof bridge.sessionMutes === 'function' && typeof bridge.setSessionMute === 'function';
+muteManagerOpen.hidden = !muteSupported;
 const modelTrigger = document.getElementById('model-trigger');
 const modelLabel = document.getElementById('model-label');
 const modelPicker = document.getElementById('model-picker');
@@ -51,9 +72,11 @@ const progressGroups = {
   pending: { button: document.getElementById('progress-pending'), label: '待处理', chip: '待处理' },
   completed: { button: document.getElementById('progress-results'), label: '完成未读', chip: '完成未读' },
   failed: { button: document.getElementById('progress-failures'), label: '运行失败', chip: '失败' },
+  mutes: { button: document.getElementById('progress-mutes'), label: '静音管理', chip: '静音' },
 };
 const progressList = document.getElementById('progress-list');
 const progressRows = document.getElementById('progress-list-rows');
+const progressListClose = document.getElementById('progress-list-close');
 const compactSupported = typeof bridge.progress === 'function' && typeof bridge.setExpanded === 'function';
 const phases = {
   idle: '就绪',
@@ -69,6 +92,15 @@ const drafts = new Map();
 const stagedFiles = new Map();
 const submissions = new Map();
 const thoughtExpanded = new Set();
+const subagentFilters = new Map();
+let sessionMutes = new Map();
+let muteRefreshSerial = 0;
+let muteExpiryTimer;
+let mutingSession;
+let muteListSignature = '';
+let muteManagerFeedback = '';
+let muteCountdown;
+const muteTitles = new Map();
 const archivingSessions = new Set();
 const runningPhases = new Set(['thinking', 'working', 'replying', 'waiting']);
 const stoppingTurns = new Set();
@@ -91,8 +123,11 @@ let minimizeCycle;
 let shownMinimizeCycle;
 let selectionRevision;
 let switchingSession = false;
+let sessionSwitchFailure;
 let creatingSession = false;
 let connected;
+let sessionServiceOffline = false;
+let desktopWindow = 'visible';
 let interactionConnected = true;
 let reading = false;
 let displayedApprovals = '';
@@ -106,6 +141,8 @@ let modelCatalogSerial = 0;
 let modelSwitchSession = '';
 let expanded = !compactSupported;
 let compactPrivacy = false;
+let displayMode = 'background';
+let displayedPendingCount = 0;
 let changingMode = false;
 let progressRevision = -1;
 let currentProgress = null;
@@ -119,6 +156,14 @@ let listSignature = '';
 let progressListGroup = 'background';
 let pendingSubagentSession;
 let displayedCompletions = [];
+let olderBefore = null;
+let historyRequest;
+let olderFrames = [];
+const retainedFrames = new Map();
+let liveTranscript;
+let streamEntry;
+let unseenReply = false;
+let queuePanel;
 let progressActionError;
 const seenOutcomes = new Set();
 let outcomeReviewOnly = false;
@@ -422,9 +467,336 @@ async function applyModelChoice() {
   }
 }
 
+function closeQueue() {
+  clearTimeout(queuePanel?.timer);
+  queuePanel = undefined;
+  if (queueDialog.open) {
+    queueDialog.close();
+    requestAnimationFrame(reviewVisibleCompletions);
+  }
+}
+
+function renderQueue(panel) {
+  queueStatus.textContent = panel.feedback || (panel.items === undefined ? '正在读取队列…' :
+    panel.items.length ? '仍在等待发送的消息' : '没有排队消息');
+  queueStatus.dataset.error = String(panel.error);
+  const signature = JSON.stringify([panel.items, panel.withdrawing, panel.confirmRestore, draftValue(panel.sessionId)]);
+  if (panel.signature === signature) return;
+  panel.signature = signature;
+  const focused = document.activeElement?.dataset.queueItem;
+  queueItems.replaceChildren(...(panel.items ?? []).map((item) => {
+    const entry = node('li', 'queue-item');
+    if (item.text) entry.append(node('p', '', item.text));
+    if (item.truncated) entry.append(node('p', '', '文字超过浮窗草稿上限，当前显示部分内容。'));
+    const detail = node('div', 'queue-item-details');
+    if (item.attachments.length) detail.append(node('span', '', item.attachments.join('、')));
+    else if (!item.text) detail.append(node('span', '', '无可预览的内容'));
+    const button = node('button', '', panel.withdrawing === item.id ? '正在撤回…' : '撤回');
+    button.type = 'button';
+    button.dataset.queueItem = item.id;
+    button.disabled = Boolean(panel.withdrawing);
+    button.addEventListener('click', () => void withdrawQueued(panel, item.id));
+    detail.append(button);
+    if (!item.truncated && item.text.trim() && panel.confirmRestore?.id !== item.id) {
+      const restore = node('button', '', '撤回到草稿');
+      restore.type = 'button';
+      restore.disabled = Boolean(panel.withdrawing);
+      restore.addEventListener('click', () => requestDraftRestore(panel, item));
+      detail.append(restore);
+    }
+    entry.append(detail);
+    if (panel.confirmRestore?.id === item.id) {
+      const hasDraft = Boolean(draftValue(panel.sessionId));
+      const prompt = node('div', 'queue-restore-confirm');
+      const hint = [hasDraft ? '已有草稿，撤回的文字会追加到末尾。' : '', item.attachments.length ? '附件需要重新添加。' : ''].filter(Boolean).join(' ');
+      if (hint) prompt.append(node('p', '', hint));
+      const actions = node('div', 'queue-item-details');
+      const cancel = node('button', '', '取消');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => { panel.confirmRestore = undefined; renderQueue(panel); });
+      const confirm = node('button', '', hasDraft ? '撤回并追加' : '确认撤回到草稿');
+      confirm.type = 'button';
+      confirm.addEventListener('click', () => void withdrawQueued(panel, item.id, panel.confirmRestore));
+      actions.append(cancel, confirm);
+      prompt.append(actions);
+      entry.append(prompt);
+    }
+    return entry;
+  }));
+  if (focused && !panel.withdrawing) {
+    const button = Array.from(queueItems.querySelectorAll('button')).find((entry) => entry.dataset.queueItem === focused);
+    (button ?? document.getElementById('queue-close')).focus({ preventScroll: true });
+  }
+}
+
+async function refreshQueue(panel) {
+  if (queuePanel !== panel || panel.withdrawing) return;
+  const request = ++panel.request;
+  try {
+    const result = await bridge.queue(panel.sessionId);
+    if (queuePanel !== panel || request !== panel.request) return;
+    if (!result?.ok || !Array.isArray(result.items)) throw new Error(result?.message || '读取队列失败');
+    panel.items = result.items;
+    if (panel.confirmRestore && !panel.items.some((item) => item.id === panel.confirmRestore.id && item.text === panel.confirmRestore.text &&
+      JSON.stringify(item.attachments) === JSON.stringify(panel.confirmRestore.attachments))) {
+      panel.confirmRestore = undefined;
+      panel.feedback = '排队消息已变化，请重新确认';
+      panel.error = true;
+    }
+    if (panel.readError) {
+      panel.feedback = '';
+      panel.error = false;
+      panel.readError = false;
+    }
+  } catch (error) {
+    if (queuePanel !== panel || request !== panel.request) return;
+    panel.items = undefined;
+    panel.feedback = error.message || '读取队列失败';
+    panel.error = true;
+    panel.readError = true;
+  }
+  renderQueue(panel);
+  panel.timer = setTimeout(() => void refreshQueue(panel), 1500);
+}
+
+function mergeRestoredDraft(text, restored) {
+  return text ? text + '\n\n' + restored : restored;
+}
+
+function requestDraftRestore(panel, item) {
+  if (queuePanel !== panel || panel.withdrawing) return;
+  if (draftValue(panel.sessionId) || item.attachments.length) {
+    panel.feedback = '';
+    panel.error = false;
+    panel.confirmRestore = item;
+    renderQueue(panel);
+  } else void withdrawQueued(panel, item.id, item);
+}
+
+async function withdrawQueued(panel, itemId, restoreItem) {
+  if (queuePanel !== panel || panel.withdrawing) return;
+  if (restoreItem && mergeRestoredDraft(draftValue(panel.sessionId), restoreItem.text).length > draft.maxLength) {
+    panel.feedback = '合并后超过草稿字数上限，请先整理现有草稿';
+    panel.error = true;
+    renderQueue(panel);
+    return;
+  }
+  panel.confirmRestore = undefined;
+  panel.request += 1;
+  clearTimeout(panel.timer);
+  panel.withdrawing = itemId;
+  panel.feedback = '';
+  panel.error = false;
+  panel.readError = false;
+  renderQueue(panel);
+  try {
+    const id = panel.sessionId;
+    const result = await bridge.withdraw({ sessionId: id, itemId, ...(restoreItem ? {
+      restoreText: restoreItem.text, restoreAttachments: restoreItem.attachments,
+    } : {}) });
+    if (!result?.ok) throw new Error(result?.message || '撤回失败');
+    panel.items = panel.items?.filter((item) => item.id !== itemId);
+    if (restoreItem) {
+      const text = mergeRestoredDraft(draftValue(id), result.item?.text ?? restoreItem.text);
+      saveDraft(id, text);
+      if (sessionId === id) {
+        draft.value = text;
+        updateComposer();
+      }
+      const attachments = result.item?.attachments ?? restoreItem.attachments;
+      panel.feedback = '已撤回到草稿' + (attachments.length ? '，请重新添加附件' : '');
+    } else panel.feedback = '已撤回这条消息';
+  } catch (error) {
+    panel.feedback = error.message || '撤回失败';
+    panel.error = true;
+  } finally {
+    if (queuePanel === panel) {
+      panel.withdrawing = undefined;
+      renderQueue(panel);
+      document.getElementById('queue-close').focus({ preventScroll: true });
+      void refreshQueue(panel);
+    }
+  }
+}
+
+function openQueue() {
+  if (queueOpen.disabled || queueDialog.open) return;
+  const panel = { sessionId, request: 0, error: false };
+  queuePanel = panel;
+  renderQueue(panel);
+  queueDialog.showModal();
+  void refreshQueue(panel);
+}
+
+function desktopConnectionMessage() {
+  if (desktopWindow === 'tray') return '主窗口已收起到托盘';
+  if (desktopWindow === 'minimized') return '主窗口已最小化';
+  return '主界面正在重连';
+}
+
+function updateDesktopStatus() {
+  desktopStatus.hidden = connected !== false && !sessionServiceOffline;
+  desktopStatus.textContent = sessionServiceOffline
+    ? '会话服务连接中断，正在重试'
+    : desktopConnectionMessage() + (desktopWindow === 'visible' ? '，暂时无法切换会话或处理请求' : '，打开后可切换会话或处理请求');
+}
+
+function mutedUntil(id) {
+  const until = sessionMutes.get(id);
+  return until > Date.now() ? until : undefined;
+}
+
+function paintMuteButton(button, id, compact = false) {
+  const until = mutedUntil(id);
+  const title = until ? '解除会话静音（当前静音至 ' + new Date(until).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + '）' : '静音此会话的 Windows 通知 30 分钟';
+  button.textContent = until ? (compact ? '静音中' : '解除静音') : (compact ? '静音' : '静音 30 分钟');
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  button.setAttribute('aria-pressed', String(Boolean(until)));
+  button.disabled = Boolean(mutingSession);
+}
+
+function muteTitle(id) {
+  const session = sessions.find((item) => item.id === id);
+  const task = [currentProgress?.currentSession, ...(currentProgress?.tasks ?? []), ...(currentProgress?.recent ?? [])]
+    .find((item) => item?.sessionId === id);
+  return sessionTitle({ id, lastUser: session?.lastUser || task?.lastUser || muteTitles.get(id) });
+}
+
+function renderMuteManager() {
+  const compact = !expanded && listOpen && progressListGroup === 'mutes';
+  if (!visible || (!compact && !muteManager.open)) return;
+  const rows = compact ? progressRows : muteManagerRows;
+  const message = compact ? progressMuteStatus : muteManagerStatus;
+  const now = Date.now();
+  const entries = [...sessionMutes].filter(([, until]) => until > now).sort((a, b) => a[1] - b[1]).map(([id, until], index) => ({
+    id,
+    label: compactPrivacy ? '会话 ' + (index + 1) : muteTitle(id),
+    remaining: Math.ceil((until - now) / 60_000),
+  }));
+  if (message.textContent !== muteManagerFeedback) message.textContent = muteManagerFeedback;
+  message.hidden = !muteManagerFeedback;
+  const signature = JSON.stringify([compact, mutingSession, entries]);
+  if (signature === muteListSignature) return;
+  muteListSignature = signature;
+  const oldButtons = [...rows.querySelectorAll('button')];
+  const focusedIndex = oldButtons.indexOf(document.activeElement);
+  const focusedId = oldButtons[focusedIndex]?.dataset.muteSession;
+  rows.replaceChildren(...(entries.length ? entries.map(({ id, label, remaining }) => {
+    const row = node('li', 'mute-manager-row');
+    const name = node('span', 'mute-manager-name', label);
+    name.title = label;
+    const countdown = node('span', 'mute-manager-time', '剩 ' + remaining + ' 分钟');
+    const release = node('button', 'mute-manager-release', mutingSession === id ? '正在解除…' : '解除静音');
+    release.type = 'button';
+    release.dataset.muteSession = id;
+    release.setAttribute('aria-label', '解除静音 · ' + label);
+    release.setAttribute('aria-disabled', String(Boolean(mutingSession)));
+    release.addEventListener('click', () => void changeSessionMute(id, false, true));
+    row.append(name, countdown, release);
+    return row;
+  }) : [node('li', 'mute-manager-empty', '当前没有静音会话')]));
+  if (focusedId) {
+    const buttons = [...rows.querySelectorAll('button')];
+    const next = buttons.find((button) => button.dataset.muteSession === focusedId) ??
+      buttons[Math.min(focusedIndex, buttons.length - 1)] ?? (compact ? progressListClose : muteManagerClose);
+    next.focus({ preventScroll: true });
+  }
+}
+
+async function refreshCompactMuteManager() {
+  muteManagerFeedback = '';
+  await refreshSessionMutes(true);
+  if (expanded || !listOpen || progressListGroup !== 'mutes' || compactPrivacy || !sessionMutes.size) return;
+  try {
+    const result = await bridge.sessions();
+    for (const session of result.sessions ?? []) {
+      if (session.lastUser && mutedUntil(session.id)) muteTitles.set(session.id, session.lastUser);
+    }
+    renderMuteManager();
+  } catch {
+    // The local mute list stays usable while DSH is offline.
+  }
+}
+
+function openMuteManager() {
+  if (muteManager.open) return;
+  muteManagerFeedback = '';
+  muteListSignature = '';
+  muteManager.showModal();
+  renderMuteManager();
+  clearInterval(muteCountdown);
+  muteCountdown = setInterval(renderMuteManager, 1000);
+  void refreshSessionMutes(true);
+}
+
+function paintSessionMutes() {
+  if (!visible) return;
+  if (expanded) {
+    paintMuteButton(sessionMute, sessionId);
+    renderMuteManager();
+  } else renderProgress();
+}
+
+function applySessionMutes(entries) {
+  if (!Array.isArray(entries)) return;
+  const now = Date.now();
+  sessionMutes = new Map(entries.filter(([, until]) => until > now));
+  for (const id of muteTitles.keys()) if (!sessionMutes.has(id)) muteTitles.delete(id);
+  clearTimeout(muteExpiryTimer);
+  const nextExpiry = Math.min(Infinity, ...sessionMutes.values());
+  if (Number.isFinite(nextExpiry)) {
+    muteExpiryTimer = setTimeout(() => applySessionMutes([...sessionMutes]), Math.max(1, nextExpiry - Date.now()));
+  }
+  paintSessionMutes();
+}
+
+async function refreshSessionMutes(reportError = false) {
+  if (mutingSession || typeof bridge.sessionMutes !== 'function') return;
+  const serial = ++muteRefreshSerial;
+  try {
+    const entries = await bridge.sessionMutes();
+    if (serial === muteRefreshSerial) applySessionMutes(entries);
+  } catch {
+    if (reportError && serial === muteRefreshSerial) {
+      muteManagerFeedback = '无法读取静音设置，请关闭后重试';
+      renderMuteManager();
+    }
+  }
+}
+
+async function changeSessionMute(id, muted = !mutedUntil(id), fromManager = false) {
+  if (!id || mutingSession || typeof bridge.setSessionMute !== 'function') return;
+  if (fromManager) muteManagerFeedback = '';
+  muteRefreshSerial += 1;
+  mutingSession = id;
+  paintSessionMutes();
+  try {
+    const result = await bridge.setSessionMute(id, muted);
+    if (!result?.ok) throw new Error(result?.message || '无法更新会话静音');
+    applySessionMutes(result.mutes);
+  } catch (error) {
+    if (fromManager) muteManagerFeedback = error.message || '无法解除静音，请重试';
+    else if (expanded && sessionId === id) {
+      submission(id).error = error.message || '无法更新会话静音';
+      updateStatus();
+    } else progressActionError = error.message || '无法更新会话静音';
+  } finally {
+    mutingSession = undefined;
+    paintSessionMutes();
+  }
+}
+
 function updateComposer() {
+  sessionSwitchError.hidden = !sessionSwitchFailure;
+  sessionSwitchRetry.disabled = switchingSession || connected === false;
+  const switchMessage = sessionSwitchFailure?.message ?? '';
+  if (sessionSwitchMessage.textContent !== switchMessage) sessionSwitchMessage.textContent = switchMessage;
   const selected = sessions.find((session) => session.id === sessionId);
   draft.disabled = !selected;
+  sessionMute.hidden = !selected || typeof bridge.setSessionMute !== 'function';
+  if (!sessionMute.hidden) paintMuteButton(sessionMute, sessionId);
+  queueOpen.disabled = !selected || switchingSession || typeof bridge.queue !== 'function' || typeof bridge.withdraw !== 'function';
   draft.placeholder = selected ? '继续这段对话…' : '选择会话以继续对话';
   targetLabel.textContent = selected ? '发送到 ' + sessionTitle(selected) : '请选择会话';
   targetLabel.title = targetLabel.textContent;
@@ -441,12 +813,13 @@ function updateComposer() {
     checkingFiles ||
     files.some((file) => file.expired) ||
     modelSwitchSession === sessionId ||
+    draft.value.length > draft.maxLength ||
     (!draft.value.trim() && !files.length);
   pickFilesButton.disabled =
     !selected || switchingSession || picking || sending || typeof bridge.pickFiles !== 'function';
   pickFilesButton.textContent = picking ? '添加中' : '附件';
   renderDraftFiles(files, Boolean(sending || picking));
-  desktopStatus.hidden = connected !== false;
+  updateDesktopStatus();
   newSessionButton.disabled = typeof bridge.newSession !== 'function' || connected === false || creatingSession;
   send.firstChild.textContent = sending ? '提交中 ' : '发送 ';
   updateModelTrigger(selected);
@@ -633,9 +1006,9 @@ function updateInteraction() {
   if (presentedInteraction && !interactionSending) {
     const matches = pendingInteraction?.key === presentedInteraction.key;
     if (!interactionConnected) {
-      setInteractionStatus('主界面正在重连，已保留本次填写内容', true);
+      setInteractionStatus(desktopConnectionMessage() + '，已保留本次填写内容', true);
     } else if (!matches) setInteractionStatus('这条请求已处理或暂不可用', true);
-    else if (interactionStatus.textContent.startsWith('主界面正在重连')) setInteractionStatus('');
+    else if (interactionStatus.textContent.endsWith('已保留本次填写内容')) setInteractionStatus('');
     for (const button of interactionActions.children) button.disabled = !interactionConnected || !matches;
   }
   if (interactionConnected && !outcomeDialog.open && interactionAutoOpen === sessionId && pendingInteraction && !interactionDialog.open && !modelPicker.open) {
@@ -779,11 +1152,48 @@ function inlineText(text, limit) {
 
 function toolLine(frame, withPrefix) {
   const entry = node('div', frame.ok === false ? 'tool-line failed' : 'tool-line');
+  entry.dataset.toolFrame = frame.id;
   entry.append(
     node('span', 'marker', frame.ok === true ? '✓' : frame.ok === false ? '×' : '·'),
     node('span', '', (withPrefix === false ? '' : '工具调用 · ') + frame.text),
   );
   return entry;
+}
+
+function toolErrorDetails(frame, child = '') {
+  if (frame.kind !== 'tool' || frame.ok !== false) return [];
+  const key = sessionId + '/failure/' + child + '/' + frame.id;
+  const details = node('details', 'tool-error-details');
+  details.dataset.toolError = frame.id;
+  details.open = thoughtExpanded.has(key);
+  details.append(node('summary', '', '错误详情'));
+  if (frame.errorText) {
+    details.append(node('pre', '', frame.errorText));
+    if (typeof bridge.copyToolError === 'function') {
+      const copy = node('button', '', '复制错误信息');
+      copy.type = 'button';
+      copy.addEventListener('click', async () => {
+        copy.disabled = true;
+        try {
+          copy.textContent = await bridge.copyToolError(frame.errorText) ? '已复制' : '复制失败，点击重试';
+        } catch {
+          copy.textContent = '复制失败，点击重试';
+        } finally {
+          copy.disabled = false;
+        }
+      });
+      details.append(copy);
+    }
+  } else details.append(node('p', '', 'DSH 没有返回错误详情。'));
+  details.addEventListener('toggle', () => {
+    if (details.open) thoughtExpanded.add(key);
+    else thoughtExpanded.delete(key);
+  });
+  return [details];
+}
+
+function streamingFrame(stream) {
+  return stream?.text?.trim() ? { id: 'stream', kind: 'assistant', text: stream.text } : undefined;
 }
 
 function displayFrames(frames, stream, subagents) {
@@ -793,13 +1203,12 @@ function displayFrames(frames, stream, subagents) {
     if (!frame.text && !frame.media?.length && frame.kind !== 'tools') continue;
     const previous = display[display.length - 1];
     if (frame.kind === 'tool' && frame.ok !== false) {
-      if (previous?.kind === 'tools') previous.tools.push(frame);
+      if (previous?.kind === 'tools' && previous.tools[0].historyBefore === frame.historyBefore) previous.tools.push(frame);
       else display.push({ id: frame.id + ':group', kind: 'tools', tools: [frame] });
     } else display.push(frame);
   }
-  if (stream && stream.text && stream.text.trim()) {
-    display.push({ id: 'stream', kind: 'assistant', text: stream.text });
-  }
+  const live = streamingFrame(stream);
+  if (live) display.push(live);
   if (subagents.length) display.push({ id: 'subagents', kind: 'subagents', subagents });
   return display;
 }
@@ -824,8 +1233,24 @@ const subagentStatuses = {
   running: '运行中',
   done: '已完成',
   stopped: '已停止',
-  error: '未完成',
+  error: '失败',
 };
+
+function subagentHasFailure(agent) {
+  return agent.status === 'error' || (agent.tools ?? []).some((tool) => tool.ok === false);
+}
+
+function applySubagentFilter(entry, filter) {
+  let visibleCount = 0;
+  for (const row of entry.querySelectorAll('.subagent-row')) {
+    row.hidden = filter === 'running' ? row.dataset.state !== 'running' : filter === 'failed' && row.dataset.failed !== 'true';
+    if (!row.hidden) visibleCount += 1;
+  }
+  for (const button of entry.querySelectorAll('.subagent-filters button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.subagentFilter === filter));
+  }
+  entry.querySelector('.subagent-empty').hidden = visibleCount > 0;
+}
 
 function subagentRow(agent, row) {
   const key = sessionId + '/subagent/' + agent.id;
@@ -866,13 +1291,36 @@ function subagentRow(agent, row) {
   label.title = agent.label;
   const state = node('span', 'subagent-state', subagentStatuses[agent.status]);
   state.dataset.state = agent.status;
-  row.firstElementChild.replaceChildren(label, state);
+  row.dataset.state = agent.status;
+  row.dataset.failed = String(subagentHasFailure(agent));
+  const heading = node('span', 'subagent-heading');
+  heading.append(label, state);
+  row.firstElementChild.replaceChildren(heading);
   const tools = agent.tools ?? [];
+  if (tools.some((item) => item.ok === false)) {
+    const jump = node('button', 'subagent-jump-failed', '定位失败工具');
+    jump.type = 'button';
+    jump.addEventListener('click', (event) => {
+      event.preventDefault();
+      row.open = true;
+      requestAnimationFrame(() => {
+        const failures = Array.from(row.querySelectorAll('.subagent-tools .tool-line.failed'));
+        const failed = failures.find((item) => item.dataset.toolFrame === agent.failedToolId) ?? failures.pop();
+        if (!failed || !row.isConnected || row.hidden) return;
+        const details = Array.from(row.querySelectorAll('.tool-error-details')).find((item) => item.dataset.toolError === failed.dataset.toolFrame);
+        if (details) details.open = true;
+        failed.tabIndex = -1;
+        failed.scrollIntoView({ block: 'center' });
+        failed.focus({ preventScroll: true });
+      });
+    });
+    heading.append(jump);
+  }
   const toolsNode = row.children[1];
   const signature = JSON.stringify(tools);
   if (toolsNode.dataset.signature !== signature) {
     toolsNode.dataset.signature = signature;
-    toolsNode.replaceChildren(...tools.flatMap((item) => [toolLine(item, true), ...renderFrameMedia(item, agent.id)]));
+    toolsNode.replaceChildren(...tools.flatMap((item) => [toolLine(item, true), ...renderFrameMedia(item, agent.id), ...toolErrorDetails(item, agent.id)]));
   }
   row.querySelector('.subagent-history').hidden = tools.length > 0;
   return row;
@@ -935,20 +1383,20 @@ function renderFrameMedia(frame, child, outcome) {
   for (const media of frame.media) {
     list.append(
       media.mediaType
-        ? imageElement(media.name, () => readImage({ session, id: media.id, ...(child ? { child } : {}), ...(outcome ? { outcome: outcome.outcomeId } : {}) }))
+        ? imageElement(media.name, () => readImage({ session, id: media.id, ...(child ? { child } : {}), ...(outcome ? { outcome: outcome.outcomeId } : {}), ...(frame.historyBefore ? { before: frame.historyBefore } : {}) }))
         : node('span', 'media-file', media.name),
     );
   }
   return [list];
 }
 
-function markdownImage(parent, source, alt, outcome) {
+function markdownImage(parent, source, alt, outcome, historyBefore) {
   const name = alt || '图片';
   const session = outcome?.sessionId ?? sessionId;
   const getSource = () => {
     if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(source) || /^https:\/\//i.test(source))
       return source;
-    return readImage({ session, source, ...(outcome ? { outcome: outcome.outcomeId } : {}) });
+    return readImage({ session, source, ...(outcome ? { outcome: outcome.outcomeId } : {}), ...(historyBefore ? { before: historyBefore } : {}) });
   };
   parent.append(imageElement(name, getSource));
 }
@@ -961,29 +1409,51 @@ function updateFrame(entry, frame, outcome) {
     const running = frame.subagents.filter((agent) => agent.status === 'running').length;
     const summary = node('summary', '', frame.subagents.length + ' 个子代理');
     if (running) summary.append(node('span', 'subagent-count', ' · ' + running + ' 个运行中'));
-    const rows = new Map(Array.from(entry.children, (row) => [row.dataset.agentId, row]));
     if (entry.firstElementChild) entry.firstElementChild.replaceChildren(...summary.childNodes);
-    else entry.append(summary);
+    else {
+      const controls = node('div', 'subagent-filters');
+      controls.setAttribute('role', 'group');
+      controls.setAttribute('aria-label', '筛选子代理');
+      for (const [filter, label] of [['all', '全部'], ['running', '运行中'], ['failed', '失败']]) {
+        const button = node('button', '', label);
+        button.type = 'button';
+        button.dataset.subagentFilter = filter;
+        button.dataset.label = label;
+        button.addEventListener('click', () => {
+          subagentFilters.set(sessionId, filter);
+          applySubagentFilter(entry, filter);
+        });
+        controls.append(button);
+      }
+      entry.append(summary, controls, node('p', 'subagent-empty', '没有符合筛选条件的子代理'), node('div', 'subagent-list'));
+    }
+    const list = entry.querySelector('.subagent-list');
+    const rows = new Map(Array.from(list.children, (row) => [row.dataset.agentId, row]));
     const ids = new Set(frame.subagents.map((agent) => agent.id));
-    for (const [id, row] of rows) if (id && !ids.has(id)) row.remove();
-    let before = entry.firstElementChild.nextElementSibling;
+    for (const [id, row] of rows) if (!ids.has(id)) row.remove();
+    let before = list.firstElementChild;
     for (const agent of frame.subagents) {
       const row = subagentRow(agent, rows.get(agent.id));
-      if (row !== before) entry.insertBefore(row, before);
+      if (row !== before) list.insertBefore(row, before);
       before = row.nextElementSibling;
     }
+    const counts = { all: frame.subagents.length, running, failed: frame.subagents.filter(subagentHasFailure).length };
+    for (const button of entry.querySelectorAll('.subagent-filters button')) {
+      button.textContent = button.dataset.label + ' ' + counts[button.dataset.subagentFilter];
+    }
+    applySubagentFilter(entry, subagentFilters.get(sessionId) ?? 'all');
   } else if (frame.kind === 'tools') {
     entry.replaceChildren(
       node('summary', '', frame.tools.length + ' 项工具调用'),
       ...frame.tools.flatMap((item) => [toolLine(item, true), ...renderFrameMedia(item)]),
     );
   } else if (frame.kind === 'tool') {
-    entry.replaceChildren(toolLine(frame, true), ...renderFrameMedia(frame));
+    entry.replaceChildren(toolLine(frame, true), ...renderFrameMedia(frame), ...toolErrorDetails(frame));
   } else if (frame.kind === 'reasoning') {
     entry.replaceChildren(node('summary', '', '思考 · ' + inlineText(frame.text, 56)), node('p', '', frame.text));
   } else if (frame.kind === 'assistant') {
     const content = node('div', 'markdown');
-    renderCardMarkdown(content, frame.text, (parent, source, alt) => markdownImage(parent, source, alt, outcome));
+    renderCardMarkdown(content, frame.text, (parent, source, alt) => markdownImage(parent, source, alt, outcome, frame.historyBefore));
     entry.replaceChildren(node('span', 'frame-label', 'DeepSeek'), content, ...renderFrameMedia(frame, undefined, outcome));
   } else if (frame.kind === 'question') {
     entry.classList.add('question');
@@ -996,14 +1466,15 @@ function updateFrame(entry, frame, outcome) {
   }
 }
 
-function renderFrames(frames, stream, subagents) {
+function renderFrames(frames, stream, subagents, preservePosition = false) {
   const display = displayFrames(frames, stream, subagents);
+  streamEntry = undefined;
   if (!display.length) {
     showEmpty('这段会话还没有消息。');
     return;
   }
   const offset = transcript.scrollTop;
-  const follow = transcript.scrollHeight - transcript.clientHeight - offset < 28;
+  const follow = !preservePosition && transcript.scrollHeight - transcript.clientHeight - offset < 28;
   const top = transcript.getBoundingClientRect().top;
   const existing = Array.from(messages.children);
   const anchor = follow ? null : existing.find((el) => el.dataset.frame && el.getBoundingClientRect().bottom > top);
@@ -1013,6 +1484,7 @@ function renderFrames(frames, stream, subagents) {
   for (const frame of display) {
     const key = String(frame.id);
     const entry = nodes.get(key) || createFrame(frame);
+    if (key === 'stream') streamEntry = entry;
     nodes.delete(key);
     updateFrame(entry, frame);
     if (entry !== cursor) messages.insertBefore(entry, cursor);
@@ -1022,6 +1494,89 @@ function renderFrames(frames, stream, subagents) {
   if (follow) transcript.scrollTop = transcript.scrollHeight;
   else if (anchor?.isConnected) transcript.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
   else transcript.scrollTop = offset;
+}
+
+function renderStreamOnly(stream) {
+  const frame = streamingFrame(stream);
+  const follow = nearLatest();
+  if (!frame) {
+    streamEntry?.remove();
+    streamEntry = undefined;
+    if (!messages.firstElementChild) showEmpty('这段会话还没有消息。');
+  } else {
+    if (!streamEntry || streamEntry.parentElement !== messages) {
+      if (messages.firstElementChild?.classList.contains('empty')) messages.firstElementChild.remove();
+      streamEntry = createFrame(frame);
+      const last = messages.lastElementChild;
+      messages.insertBefore(streamEntry, last?.dataset.frame === 'subagents' ? last : null);
+    }
+    updateFrame(streamEntry, frame);
+  }
+  if (follow) transcript.scrollTop = transcript.scrollHeight;
+}
+
+function isDurableFrame(frame) {
+  return /^\d+:/.test(frame.id);
+}
+
+function retainPreviousFrames(frames) {
+  if (!liveTranscript) return;
+  const incoming = new Set(frames.map((frame) => frame.id));
+  for (const frame of liveTranscript.frames) {
+    if (isDurableFrame(frame) && !incoming.has(frame.id)) retainedFrames.set(frame.id, frame);
+  }
+  for (const id of incoming) retainedFrames.delete(id);
+}
+
+function renderTranscript(preservePosition = false) {
+  if (!liveTranscript) return;
+  const { frames, stream, subagents } = liveTranscript;
+  const merged = [...new Map([...olderFrames, ...retainedFrames.values(), ...frames]
+    .map((frame) => [frame.id, frame])).values()];
+  if (olderFrames.length || retainedFrames.size) {
+    const durable = merged.filter(isDurableFrame).sort((a, b) => Number.parseInt(a.id, 10) - Number.parseInt(b.id, 10));
+    let index = 0;
+    for (let i = 0; i < merged.length; i += 1) {
+      if (isDurableFrame(merged[i])) merged[i] = durable[index++];
+    }
+  }
+  renderFrames(merged, stream, subagents, preservePosition);
+}
+
+function updateHistoryControls() {
+  historyControls.hidden = olderBefore === null && !olderFrames.length;
+  loadOlder.hidden = olderBefore === null;
+  loadOlder.disabled = Boolean(historyRequest);
+  loadOlder.textContent = historyRequest ? '正在加载…' : '加载更早消息';
+}
+
+async function loadEarlierHistory() {
+  if (olderBefore === null || historyRequest || !sessionId) return;
+  const before = olderBefore;
+  const id = sessionId;
+  const request = {};
+  historyRequest = request;
+  historyStatus.textContent = '';
+  updateHistoryControls();
+  try {
+    const result = await bridge.history(id, before);
+    if (historyRequest !== request || sessionId !== id) return;
+    if (result?.ok === false || result?.sessionId !== id || !Array.isArray(result.frames)) {
+      throw new Error(result?.message || '加载失败，请重试');
+    }
+    olderBefore = Number.isSafeInteger(result.olderBefore) && result.olderBefore > 0 && result.olderBefore < before ? result.olderBefore : null;
+    olderFrames = [...result.frames.map((frame) => ({ ...frame, historyBefore: before })), ...olderFrames];
+    renderTranscript(true);
+    updateLatestButton();
+    historyStatus.textContent = olderBefore === null ? '已到会话开头' : '';
+  } catch (error) {
+    if (historyRequest === request) historyStatus.textContent = error.message || '加载失败，请重试';
+  } finally {
+    if (historyRequest === request) {
+      historyRequest = undefined;
+      updateHistoryControls();
+    }
+  }
 }
 
 function renderApprovals(items) {
@@ -1043,8 +1598,27 @@ function renderApprovals(items) {
   );
 }
 
+function nearLatest() {
+  return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 28;
+}
+
+function lastResponse(frames) {
+  for (let index = frames.length - 1; index >= 0; index -= 1) {
+    if (frames[index].kind === 'assistant') return frames[index].id;
+  }
+  return undefined;
+}
+
+function updateLatestButton() {
+  const away = Boolean(sessionId && liveTranscript && !nearLatest());
+  if (!away) unseenReply = false;
+  latestControls.hidden = !away;
+  const label = unseenReply ? '有新回复 · 回到最新' : '回到最新';
+  if (jumpLatest.textContent !== label) jumpLatest.textContent = label;
+}
+
 function applySnapshot(snapshot) {
-  if (snapshot.revision === revision) return;
+  if (snapshot.revision === revision && snapshot.transcriptRevision === liveTranscript?.transcriptRevision) return;
   revision = snapshot.revision;
   phase = snapshot.phase;
   const state = submission(sessionId);
@@ -1059,7 +1633,23 @@ function applySnapshot(snapshot) {
     if (outcome === 'discarded') state.error = '排队消息已取消';
   }
   renderApprovals(snapshot.approvals || []);
-  renderFrames(snapshot.frames || [], snapshot.stream, snapshot.subagents || []);
+  const stream = snapshot.stream;
+  const transcriptRevision = snapshot.transcriptRevision;
+  const streamChanged = stream?.text !== liveTranscript?.stream?.text;
+  if (liveTranscript && typeof transcriptRevision === 'string' && liveTranscript.transcriptRevision === transcriptRevision) {
+    if (streamChanged && stream?.text && !nearLatest()) unseenReply = true;
+    if (streamChanged) renderStreamOnly(stream);
+    liveTranscript.stream = stream;
+  } else {
+    const frames = snapshot.frames || [];
+    const reply = lastResponse(frames);
+    if (liveTranscript && !nearLatest() && ((reply !== undefined && reply !== lastResponse(liveTranscript.frames)) ||
+      (stream?.text && streamChanged))) unseenReply = true;
+    retainPreviousFrames(frames);
+    liveTranscript = { frames, stream, subagents: snapshot.subagents || [], transcriptRevision };
+    renderTranscript();
+  }
+  updateLatestButton();
   const current = sessions.find((session) => session.id === sessionId);
   if (current && current.phase !== phase) {
     current.phase = phase;
@@ -1073,6 +1663,7 @@ async function refreshSessions(epoch) {
     const result = await bridge.sessions(sessionId || undefined, selectionRevision);
     if (epoch !== requestEpoch) return;
     const connectionChanged = connected !== Boolean(result.connected);
+    sessionServiceOffline = false;
     connected = Boolean(result.connected);
     selectionRevision = Number.isFinite(result.selectionRevision) ? result.selectionRevision : undefined;
     const next = result.sessions ?? [];
@@ -1083,6 +1674,7 @@ async function refreshSessions(epoch) {
     if (connectionChanged || JSON.stringify(next) !== JSON.stringify(sessions)) {
       sessions = next;
       renderSessions();
+      renderMuteManager();
     }
     if (sessionId !== desktopId) {
       selectSession(desktopId);
@@ -1100,6 +1692,7 @@ async function refreshSessions(epoch) {
     }
   } catch {
     if (epoch === requestEpoch) {
+      sessionServiceOffline = true;
       connected = false;
       renderSessions();
       updateComposer();
@@ -1124,7 +1717,12 @@ async function watchSession(epoch, id, readHistory, since = revision) {
     applySnapshot(next);
     displayedCompletions = Array.isArray(next.unreadReplies) ? next.unreadReplies : [];
     if (submission(id).verifyFiles) void verifyAttachments(id);
-    if (readHistory) transcript.scrollTop = transcript.scrollHeight;
+    if (readHistory) {
+      olderBefore = Number.isSafeInteger(next.olderBefore) && next.olderBefore > 0 ? next.olderBefore : null;
+      updateHistoryControls();
+      transcript.scrollTop = transcript.scrollHeight;
+      updateLatestButton();
+    }
     if (pendingSubagentSession === id) {
       const group = messages.querySelector('details.subagents');
       if (group) {
@@ -1199,7 +1797,11 @@ function progressTasks(now) {
   const preferred = tasks.find((task) => task.sessionId === currentProgress?.preferredSessionId);
   const mirrors = currentProgress && Object.hasOwn(currentProgress, 'currentSession');
   const task = mirrors ? currentProgress.currentSession : (preferred ?? tasks[0] ?? recent[0] ?? unread[0] ?? null);
-  return { task: followedProgress(tasks, latestResults, now) ?? task, tasks, unread };
+  const followed = followedProgress(tasks, latestResults, now);
+  const pending = tasks.filter((item) => item.phase === 'waiting' || taskQuestionCount(item) || taskApprovals(item).length);
+  const nextRequest = displayMode === 'pending'
+    ? (pending.find((item) => item.sessionId === task?.sessionId) ?? pending[0]) : undefined;
+  return { task: nextRequest ?? followed ?? task, tasks, pending, unread };
 }
 
 function hasUnreadOutcome(task) {
@@ -1228,7 +1830,8 @@ async function markOutcomesRead(body, ids) {
 }
 
 function reviewVisibleCompletions() {
-  if (!visible || !expanded || document.hidden || reading || !sessionId || outcomeReviewOnly || !displayedCompletions.length) return;
+  if (!visible || !expanded || document.hidden || reading || !sessionId || queueDialog.open ||
+    outcomeReviewOnly || !displayedCompletions.length) return;
   const view = transcript.getBoundingClientRect();
   const ids = displayedCompletions.flatMap(([outcomeId, replyId]) => {
     if (typeof replyId !== 'string' || seenOutcomes.has(outcomeId)) return [];
@@ -1242,7 +1845,7 @@ async function showOutcome(task) {
   const serial = ++outcomeReadSerial;
   outcomeTitle.textContent = task.phase === 'error' ? '失败回合' : '回合结果';
   outcomeContent.replaceChildren(node('p', 'empty', '正在读取这一轮的结果…'));
-  outcomeDialog.showModal();
+  if (!outcomeDialog.open) outcomeDialog.showModal();
   try {
     const result = await bridge.outcome(task.sessionId, task.outcomeId);
     if (serial !== outcomeReadSerial || !outcomeDialog.open) return;
@@ -1272,8 +1875,12 @@ function taskQuestionCount(task) {
   return task?.phase === 'waiting' && !taskApprovals(task).length ? 1 : 0;
 }
 
-function reviewProgressTask(task) {
-  if (!task || disconnectedAt || currentProgress?.desktopConnected === false || changingMode || listChanging) return;
+function reviewProgressTask(task, question = false) {
+  if (!task || disconnectedAt || changingMode || listChanging) return;
+  if (currentProgress?.desktopConnected === false) {
+    if (question) void openProgressRequest({ sessionId: task.sessionId, question: true });
+    return;
+  }
   interactionAutoOpen = task.sessionId;
   void changeMode(true, task);
 }
@@ -1283,6 +1890,7 @@ async function followProgress(task) {
   const current = currentProgress?.tasks?.find((item) => item.sessionId === task.sessionId && item.runId === task.runId);
   if (!current || !runningPhases.has(current.phase)) return;
   followedRun = { sessionId: current.sessionId, runId: current.runId, startedAt: current.startedAt, followedAt: Date.now() };
+  void bridge.followTask?.(current).catch(() => {});
   renderProgress();
   await toggleProgressList(false);
   if (visible && !expanded && !progressUnfollow.hidden) progressUnfollow.focus({ preventScroll: true });
@@ -1298,10 +1906,12 @@ function renderProgressList(tasks) {
     currentProgress?.preferredSessionId,
     followedRun?.sessionId,
     followedRun?.runId,
+    Boolean(mutingSession),
     tasks.map((task) => [
       taskKey(task),
       task.runId,
       task.lastUser,
+      mutedUntil(task.sessionId),
       task.phase,
       taskQuestionCount(task),
       hasUnreadOutcome(task),
@@ -1327,10 +1937,12 @@ function renderProgressList(tasks) {
       title.title = title.textContent;
       const phase = node('span', 'progress-row-phase', taskPhase(task));
       phase.dataset.phase = task.phase;
-      open.disabled = Boolean(disconnectedAt) || (!task.outcomeId && currentProgress?.desktopConnected === false &&
-        task.sessionId !== currentProgress.preferredSessionId);
+      const questions = taskQuestionCount(task);
+      const openQuestionInHost = questions > 0 && currentProgress?.desktopConnected === false;
+      open.disabled = Boolean(disconnectedAt) || (!task.outcomeId && !openQuestionInHost &&
+        currentProgress?.desktopConnected === false && task.sessionId !== currentProgress.preferredSessionId);
       open.append(title, phase);
-      open.addEventListener('click', () => void changeMode(true, task));
+      open.addEventListener('click', () => openQuestionInHost ? reviewProgressTask(task, true) : void changeMode(true, task));
       taskLine.append(open);
       if (runningPhases.has(task.phase) && !isFollowedRun(task)) {
         const follow = node('button', 'progress-row-follow', '关注');
@@ -1340,6 +1952,14 @@ function renderProgressList(tasks) {
         follow.setAttribute('aria-label', '关注 ' + title.textContent);
         follow.addEventListener('click', () => void followProgress(task));
         taskLine.append(follow);
+      }
+      if (runningPhases.has(task.phase) && typeof bridge.setSessionMute === 'function') {
+        const mute = node('button', 'progress-row-mute');
+        mute.type = 'button';
+        mute.dataset.progressRow = taskKey(task) + ':mute';
+        paintMuteButton(mute, task.sessionId, true);
+        mute.addEventListener('click', () => void changeSessionMute(task.sessionId));
+        taskLine.append(mute);
       }
       if (hasUnreadOutcome(task)) {
         const clear = node('button', 'progress-row-clear', '清除提醒');
@@ -1351,16 +1971,15 @@ function renderProgressList(tasks) {
         taskLine.append(clear);
       }
       row.append(taskLine);
-      const questions = taskQuestionCount(task);
       if (questions > 0) {
         const questionLine = node('div', 'progress-list-approval');
         const text = node('span', 'progress-row-title', questions + ' 个问题待回答');
-        const review = node('button', 'progress-row-review', '回答问题');
+        const review = node('button', 'progress-row-review', openQuestionInHost ? '去 DSH 回答' : '回答问题');
         review.type = 'button';
-        review.disabled = Boolean(disconnectedAt) || currentProgress?.desktopConnected === false;
+        review.disabled = Boolean(disconnectedAt);
         review.dataset.progressRow = taskKey(task) + ':question';
         review.setAttribute('aria-label', '回答问题 · ' + title.textContent);
-        review.addEventListener('click', () => reviewProgressTask(task));
+        review.addEventListener('click', () => reviewProgressTask(task, true));
         questionLine.append(text, review);
         row.append(questionLine);
       }
@@ -1373,7 +1992,7 @@ function renderProgressList(tasks) {
         review.disabled = Boolean(disconnectedAt);
         review.dataset.progressRow = taskKey(task) + ':approval:' + request.id;
         review.setAttribute('aria-label', '去 DSH 处理 ' + label.textContent);
-        review.addEventListener('click', () => openProgressApproval(task, request));
+        review.addEventListener('click', () => void openProgressRequest({ sessionId: task.sessionId, approvalId: request.id }));
         approvalLine.append(label, review);
         row.append(approvalLine);
       }
@@ -1388,33 +2007,43 @@ function renderProgressList(tasks) {
 
 function renderProgress() {
   const now = Date.now();
-  const { task, tasks, unread } = progressTasks(now);
+  const { task, tasks, pending, unread } = progressTasks(now);
   displayedProgressTask = task;
+  const pendingCount = pending.reduce((count, item) => count + Math.max(1, taskQuestionCount(item) + taskApprovals(item).length), 0);
+  displayedPendingCount = displayMode === 'pending' ? pendingCount : 0;
   progressUnfollow.hidden = !followedRun;
-  progressCard.dataset.phase = disconnectedAt ? 'offline' : task?.phase || 'idle';
-  const phaseText = disconnectedAt ? '正在重连' : task ? taskPhase(task) : progressConnected ? '空闲' : '正在连接';
+  progressCard.dataset.phase = disconnectedAt ? 'offline' : displayedPendingCount ? 'waiting' : task?.phase || 'idle';
+  const phaseText = disconnectedAt ? '正在重连' : displayedPendingCount ? phases.waiting : task ? taskPhase(task) : progressConnected ? '空闲' : '正在连接';
   if (progressPhase.textContent !== phaseText) progressPhase.textContent = phaseText;
   progressElapsed.textContent = task?.startedAt
     ? elapsedText((task.finishedAt || disconnectedAt || now) - task.startedAt)
     : '';
   const primaryApprovals = taskApprovals(task);
   const desktopOffline = currentProgress?.desktopConnected === false;
-  progressReview.hidden = task?.phase !== 'waiting' || primaryApprovals.length > 1 || Boolean(disconnectedAt) || desktopOffline;
-  progressReview.textContent = primaryApprovals.length ? '处理授权' : '回答问题';
+  const primaryQuestion = taskQuestionCount(task) > 0 && !primaryApprovals.length;
+  const singlePending = displayedPendingCount === 1;
+  progressReview.hidden = Boolean(disconnectedAt) || (displayedPendingCount === 0 &&
+    (task?.phase !== 'waiting' || primaryApprovals.length > 1 || (desktopOffline && !primaryQuestion)));
+  progressReview.textContent = displayedPendingCount > 1 ? '查看待处理' :
+    primaryApprovals.length ? (singlePending && desktopOffline ? '去 DSH 授权' : '处理授权') : desktopOffline ? '去 DSH 回答' : '回答问题';
   const hasProgress = task && (runningPhases.has(task.phase) || task.finishedAt);
   progressTitle.textContent = hasProgress && !compactPrivacy ? sessionTitle({ id: task.sessionId, lastUser: task.lastUser }) : '';
   progressTitle.title = progressTitle.textContent;
   const lists = {
     background: tasks.filter((item) => item.sessionId !== task?.sessionId && item.phase !== 'waiting'),
-    pending: tasks.filter((item) => item.phase === 'waiting' || taskQuestionCount(item) || taskApprovals(item).length),
+    pending,
     completed: unread.filter((item) => item.phase === 'done'),
     failed: unread.filter((item) => item.phase === 'error'),
   };
-  const pendingCount = lists.pending.reduce(
-    (count, item) => count + Math.max(1, taskQuestionCount(item) + taskApprovals(item).length),
-    0,
-  );
   for (const [key, group] of Object.entries(progressGroups)) {
+    if (key === 'mutes') {
+      const open = listOpen && progressListGroup === key;
+      group.button.hidden = !muteSupported || (!sessionMutes.size && !open);
+      group.button.textContent = sessionMutes.size ? group.chip + ' ' + sessionMutes.size : group.chip;
+      group.button.title = group.label;
+      group.button.setAttribute('aria-label', group.label + ' · ' + sessionMutes.size + ' 个会话');
+      continue;
+    }
     const count = key === 'pending' ? pendingCount : lists[key].length;
     group.button.hidden = count === 0;
     group.button.textContent = count ? group.chip + ' ' + count : '';
@@ -1426,11 +2055,10 @@ function renderProgress() {
   progressSubagents.textContent = agents ? '子代理 ' + agents : '';
   progressSubagents.title = agents ? agents + ' 个子代理运行中，展开查看' : '';
   progressTask.hidden = !progressTitle.textContent && !agents && Object.values(progressGroups).every(({ button }) => button.hidden);
-  renderProgressList(lists[progressListGroup]);
+  if (listOpen && progressListGroup === 'mutes') renderMuteManager();
+  else renderProgressList(lists[progressListGroup]);
   let detail = progressConnected ? '等待新任务' : '连接 DeepSeek Harness';
-  if (currentProgress && Object.hasOwn(currentProgress, 'desktopConnected')) {
-    detail = currentProgress.desktopConnected ? '主界面未打开会话' : '正在同步主界面';
-  }
+  if (currentProgress?.desktopConnected) detail = '主界面未打开会话';
   if (task) {
     if (primaryApprovals.length > 1) detail = primaryApprovals.length + ' 条待授权，点开查看';
     else if (primaryApprovals.length) detail = primaryApprovals[0].label || '需要你确认后继续';
@@ -1446,11 +2074,13 @@ function renderProgress() {
     else if (!task.finishedAt) detail = '当前会话暂无运行任务';
     else detail = '任务已停止';
   }
+  const desktopReconnecting = desktopOffline && desktopWindow === 'visible';
+  if (displayedPendingCount > 1) detail = displayedPendingCount + ' 条待处理请求';
   if (disconnectedAt) detail = '连接中断，正在重试';
-  else if (desktopOffline) detail = '主界面正在重连';
+  else if (desktopReconnecting) detail = desktopConnectionMessage();
   else if (progressActionError) detail = progressActionError;
-  progressDetail.hidden = compactPrivacy && !disconnectedAt && !desktopOffline && !progressActionError;
-  if (compactPrivacy && !disconnectedAt && !desktopOffline) detail = progressActionError ? '操作失败' : '';
+  progressDetail.hidden = compactPrivacy && !disconnectedAt && !desktopReconnecting && !progressActionError;
+  if (compactPrivacy && !disconnectedAt && !desktopReconnecting) detail = progressActionError ? '操作失败' : '';
   progressDetail.textContent = detail;
   progressDetail.title = detail;
 }
@@ -1488,16 +2118,21 @@ function applyListState(open) {
     group.button.setAttribute('aria-expanded', String(open && key === progressListGroup));
   }
   progressListHeading.textContent = progressGroups[progressListGroup].label;
-  if (!open) listSignature = '';
+  listSignature = '';
+  muteListSignature = '';
+  if (!open || progressListGroup !== 'mutes') progressMuteStatus.hidden = true;
 }
 
 async function toggleProgressList(open, group = progressListGroup) {
   if (listChanging || expanded || typeof bridge.setProgressList !== 'function') return;
+  const wasMuteManager = listOpen && progressListGroup === 'mutes';
   if (open) progressListGroup = group;
+  if (open && group === 'mutes') muteManagerFeedback = '';
   if (open && listOpen) {
     applyListState(true);
     renderProgress();
     progressList.scrollTop = 0;
+    if (group === 'mutes') void refreshCompactMuteManager();
     return;
   }
   listChanging = true;
@@ -1509,23 +2144,27 @@ async function toggleProgressList(open, group = progressListGroup) {
     renderProgress();
     if (listOpen) {
       progressList.scrollTop = 0;
-      document.getElementById('progress-list-close').focus({ preventScroll: true });
+      progressListClose.focus({ preventScroll: true });
+      if (group === 'mutes') void refreshCompactMuteManager();
+    } else if (wasMuteManager) {
+      const button = progressGroups.mutes.button;
+      (button.hidden ? document.getElementById('expand') : button).focus({ preventScroll: true });
     }
   } catch {
-    progressActionError = '无法打开任务列表';
+    progressActionError = group === 'mutes' ? '无法打开静音管理' : '无法打开任务列表';
     renderProgress();
   } finally {
     listChanging = false;
   }
 }
 
-async function openProgressApproval(task, request) {
-  if (disconnectedAt || !task || !request) return;
+async function openProgressRequest(target) {
+  if (disconnectedAt) return;
   try {
-    const result = await bridge.openHost({ sessionId: task.sessionId, approvalId: request.id });
+    const result = await bridge.openHost(target);
     if (result?.ok === false) throw new Error(result.message);
   } catch (error) {
-    progressActionError = error.message || '无法打开授权请求';
+    progressActionError = error.message || '无法打开待处理请求';
     renderProgress();
   }
 }
@@ -1533,13 +2172,19 @@ async function openProgressApproval(task, request) {
 async function requestDesktopSelection(id) {
   if (!id || switchingSession || sessionId === id || !visible) return;
   switchingSession = true;
+  const cycle = minimizeCycle;
+  const requested = sessions.find((session) => session.id === id);
   updateComposer();
   try {
     const result = await bridge.selectSession(id);
     if (!result?.ok || result.sessionId !== id) throw new Error(result?.message || '主界面未确认切换');
-    if (visible && expanded) selectSession(id);
+    sessionSwitchFailure = undefined;
+    if (visible && expanded && cycle === minimizeCycle) selectSession(id);
   } catch (error) {
-    if (visible && expanded) setStatus(error.message || '无法切换主界面会话', true);
+    if (expanded && cycle === minimizeCycle && sessionId !== id) {
+      const reason = error.message || '无法切换主界面会话';
+      sessionSwitchFailure = { id, message: requested ? sessionTitle(requested) + ' · ' + reason : reason };
+    }
   } finally {
     switchingSession = false;
     updateComposer();
@@ -1558,6 +2203,8 @@ async function changeMode(next, task) {
     if (!expanded) {
       closeModelPicker();
       closeInteraction();
+      closeQueue();
+      muteManager.close();
       interactionAutoOpen = undefined;
       pendingSubagentSession = undefined;
       outcomeDialog.close();
@@ -1613,6 +2260,7 @@ function selectSession(id) {
   if (id === sessionId) return;
   closeModelPicker();
   closeInteraction();
+  closeQueue();
   pendingInteraction = undefined;
   interactionOpen.hidden = true;
   modelReadSerial += 1;
@@ -1620,7 +2268,17 @@ function selectSession(id) {
   selectedModel = undefined;
   lastUsedModel = undefined;
   sessionId = id;
+  if (!id || sessionSwitchFailure?.id === id) sessionSwitchFailure = undefined;
   displayedCompletions = [];
+  olderBefore = null;
+  olderFrames = [];
+  retainedFrames.clear();
+  liveTranscript = undefined;
+  streamEntry = undefined;
+  updateLatestButton();
+  historyRequest = undefined;
+  historyStatus.textContent = '';
+  updateHistoryControls();
   revision = -1;
   phase = 'idle';
   reading = Boolean(id);
@@ -1704,13 +2362,28 @@ function visibility(state) {
   const newMinimization = next && nativeState && shownMinimizeCycle !== nativeState.minimizeCycle;
   const layoutChanged = next && nativeState && (expanded !== nativeState.expanded || listOpen !== nativeState.listOpen);
   const privacyChanged = nativeState && compactPrivacy !== (nativeState.compactPrivacy === true);
+  const nextDisplayMode = nativeState?.displayMode ?? 'background';
+  const displayModeChanged = displayMode !== nextDisplayMode;
+  displayMode = nextDisplayMode;
+  const nextDesktopWindow = nativeState?.desktopWindow ?? 'visible';
+  const desktopWindowChanged = desktopWindow !== nextDesktopWindow;
+  desktopWindow = nextDesktopWindow;
   if (nativeState) compactPrivacy = nativeState.compactPrivacy === true;
-  if (visible === next && !newMinimization && !layoutChanged) {
-    if (privacyChanged && visible && !expanded) renderProgress();
+  const outcome = next && nativeState?.expanded ? nativeState.outcome : undefined;
+  if (visible === next && !newMinimization && !layoutChanged && !outcome) {
+    if (visible && expanded && desktopWindowChanged) {
+      updateDesktopStatus();
+      updateInteraction();
+    }
+    if (visible && !expanded && (privacyChanged || desktopWindowChanged || displayModeChanged)) {
+      renderProgress();
+      if (privacyChanged && !compactPrivacy && listOpen && progressListGroup === 'mutes') void refreshCompactMuteManager();
+    } else if (visible && expanded && privacyChanged) renderMuteManager();
     return;
   }
   const reopening = next && !visible;
   visible = next;
+  if (reopening) void refreshSessionMutes();
   if (nativeState) minimizeCycle = nativeState.minimizeCycle;
   if (!visible) {
     outcomeDialog.close();
@@ -1720,11 +2393,14 @@ function visibility(state) {
     interactionAutoOpen = undefined;
     closeModelPicker();
     closeInteraction();
+    closeQueue();
+    muteManager.close();
     document.getElementById('image-preview')?.close();
   } else if (compactSupported && nativeState) {
     shownMinimizeCycle = nativeState.minimizeCycle;
     expanded = nativeState.expanded;
     document.body.dataset.mode = expanded ? 'expanded' : 'compact';
+    if (!expanded || outcome) muteManager.close();
     applyListState(!expanded && nativeState.listOpen);
     if (reopening || newMinimization) {
       currentProgress = null;
@@ -1733,14 +2409,25 @@ function visibility(state) {
       disconnectedAt = 0;
       progressActionError = undefined;
     }
-    if (newMinimization && sessionId) {
-      selectSession('');
-      return;
+    if (newMinimization && sessionId) selectSession('');
+    else restart();
+    if (outcome && typeof bridge.outcome === 'function') {
+      closeQueue();
+      closeInteraction();
+      closeModelPicker();
+      document.getElementById('image-preview')?.close();
+      interactionAutoOpen = undefined;
+      outcomeReviewOnly = true;
+      void showOutcome(outcome);
     }
+    return;
   }
   restart();
 }
 
+sessionSwitchRetry.addEventListener('click', () => {
+  if (sessionSwitchFailure) void requestDesktopSelection(sessionSwitchFailure.id);
+});
 sessionsNode.addEventListener('click', (event) => {
   const archive = event.target.closest('[data-archive-session]');
   if (archive) {
@@ -1816,12 +2503,25 @@ document.getElementById('expand').addEventListener('click', () => {
 });
 progressUnfollow.addEventListener('click', () => {
   followedRun = undefined;
+  void bridge.followTask?.(null).catch(() => {});
   renderProgress();
   document.getElementById('expand').focus({ preventScroll: true });
 });
 document.getElementById('collapse').addEventListener('click', () => void changeMode(false));
 document.getElementById('compact-close').addEventListener('click', () => void bridge.dismiss());
-progressReview.addEventListener('click', () => reviewProgressTask(displayedProgressTask));
+progressReview.addEventListener('click', () => {
+  if (displayedPendingCount > 1) {
+    void toggleProgressList(!listOpen || progressListGroup !== 'pending', 'pending');
+    return;
+  }
+  const task = displayedProgressTask;
+  const approvals = taskApprovals(task);
+  if (task && displayedPendingCount === 1 && approvals.length === 1 && currentProgress?.desktopConnected === false) {
+    void openProgressRequest({ sessionId: task.sessionId, approvalId: approvals[0].id });
+    return;
+  }
+  reviewProgressTask(task, taskQuestionCount(task) > 0 && !approvals.length);
+});
 progressSubagents.addEventListener('click', () => {
   if (!displayedProgressTask || changingMode || listChanging) return;
   pendingSubagentSession = displayedProgressTask.sessionId;
@@ -1835,8 +2535,31 @@ outcomeDialog.addEventListener('close', () => { outcomeReadSerial += 1; });
 transcript.addEventListener('pointerdown', () => { outcomeReviewOnly = false; });
 transcript.addEventListener('wheel', () => { outcomeReviewOnly = false; }, { passive: true });
 transcript.addEventListener('keydown', () => { outcomeReviewOnly = false; });
-transcript.addEventListener('scroll', reviewVisibleCompletions, { passive: true });
-document.getElementById('progress-list-close').addEventListener('click', () => void toggleProgressList(false));
+sessionMute.addEventListener('click', () => void changeSessionMute(sessionId));
+muteManagerOpen.addEventListener('click', openMuteManager);
+muteManagerClose.addEventListener('click', () => muteManager.close());
+muteManager.addEventListener('close', () => {
+  if (!muteManager.open) clearInterval(muteCountdown);
+});
+queueOpen.addEventListener('click', openQueue);
+document.getElementById('queue-close').addEventListener('click', closeQueue);
+queueDialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  closeQueue();
+});
+jumpLatest.addEventListener('click', () => {
+  outcomeReviewOnly = false;
+  transcript.scrollTop = transcript.scrollHeight;
+  transcript.focus({ preventScroll: true });
+  updateLatestButton();
+  requestAnimationFrame(reviewVisibleCompletions);
+});
+loadOlder.addEventListener('click', () => void loadEarlierHistory());
+transcript.addEventListener('scroll', () => {
+  updateLatestButton();
+  reviewVisibleCompletions();
+}, { passive: true });
+progressListClose.addEventListener('click', () => void toggleProgressList(false));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && listOpen) void toggleProgressList(false);
 });

@@ -1,5 +1,5 @@
 import { createCardDesktop } from './card-desktop.ts';
-import { createCardFeed } from './card-feed.ts';
+import { createCardFeed, type CardEvent } from './card-feed.ts';
 import { createCardShortcut } from './card-shortcut.ts';
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
 import {
@@ -40,8 +40,12 @@ export function apply(ctx: HostContext): void {
     fs: ctx.get('fs'),
     maxImageBytes: ctx.get('attachments')?.imageLimits?.maxImageBytes,
   };
-  const desktop = createCardDesktop(ctx, log, (sessionId, viewedAt) => {
-    if (!workspace.archivedSessionIds.includes(sessionId)) cardFeed.readCompletions(sessionId, viewedAt);
+  const desktop = createCardDesktop(ctx, log, (sessionId, keys) => {
+    if (workspace.archivedSessionIds.includes(sessionId)) return;
+    void cardFeed.readDesktopReplies(sessionId, keys, async ({ maxMessages = 50, ...cursor }) => {
+      const page = await controller.page({ address: { kind: 'session', sessionId }, maxMessages, ...cursor }, AbortSignal.timeout(3500));
+      return { events: page.records.map((record: { event: CardEvent }) => record.event), hasMore: page.hasMore };
+    });
   });
   ctx.effect(() => desktop.onSelectionChange(cardFeed.invalidate), 'DSH 浮窗会话选择同步');
   const cardShortcut = createCardShortcut(ctx);

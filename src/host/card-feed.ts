@@ -1,17 +1,20 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { desktopReplyKey } from '../shared/card-reply.ts';
 import { sessionIdOf, shouldNotifySession } from './notify-events.ts';
 import type { HostContext } from './plugin/context.ts';
 import { markdownSources, messageMedia, type FrameMedia } from './card-media.ts';
 
 export type CardFrameKind = 'user' | 'assistant' | 'reasoning' | 'tool' | 'question' | 'approval';
 export type CardPhase = 'idle' | 'thinking' | 'working' | 'replying' | 'waiting' | 'done' | 'error';
-export type CardFrame = { id: string; kind: CardFrameKind; text: string; ok?: boolean; media?: FrameMedia[] };
+export type CardFrame = { id: string; kind: CardFrameKind; text: string; ok?: boolean; media?: FrameMedia[]; errorText?: string };
 export type CardApproval = { id: string; label: string; toolName?: string; callId?: string; reason?: string };
 type StreamFrame = { type: string; attemptId: string; chunk?: { type: string; text?: string } };
 type SubagentRun = { parentSessionId: string; id: string; runId: string; stopReason?: string };
 type SubagentStatus = 'created' | 'running' | 'done' | 'stopped' | 'error';
-type SubagentCard = { id: string; label: string; status: SubagentStatus; tools: CardFrame[] };
+type SubagentCard = { id: string; label: string; status: SubagentStatus; tools: CardFrame[]; failedToolId?: string };
+type FailedTool = { frame: CardFrame; seq?: number; time: number };
 type SubmissionState = 'queued' | 'started' | 'discarded';
 
 export type CardSessionInfo = { id: string; phase: CardPhase; updatedAt: number; lastUser: string };
@@ -110,9 +113,24 @@ function messageText(message: unknown, kind: string): string {
   return kind === 'text' && typeof data?.text === 'string' ? data.text : '';
 }
 
+function toolFailureSummary(data: Record<string, unknown>): string | undefined {
+  const raw = data.error ?? (data.message as { error?: unknown } | undefined)?.error;
+  const detail = typeof raw === 'string' ? raw : (raw as { message?: unknown } | undefined)?.message;
+  const text = (messageText(data.message, 'text') || messageText(data, 'text') || (typeof detail === 'string' ? detail : '')).trim();
+  return text.length > 4_000 ? text.slice(0, 4_000) + '…' : text || undefined;
+}
+
 function requestIdOf(message: unknown): string | undefined {
   const source = (message as { source?: { kind?: string; rpcId?: unknown } } | undefined)?.source;
   return source?.kind === 'user' && typeof source.rpcId === 'string' ? source.rpcId : undefined;
+}
+
+function retainedEventKind(event: CardEvent): string | undefined {
+  if (event.type === 'turn/start') return 'start';
+  if (event.type === 'turn/end' || event.type === 'agent/error') return 'end';
+  if (event.type !== 'user/message') return undefined;
+  const message = (event.data?.message ?? event.data) as { source?: { kind?: string } } | undefined;
+  return message?.source?.kind === 'goal' ? undefined : 'prompt';
 }
 
 function reduceEvents(events: readonly CardEvent[]) {
@@ -125,6 +143,7 @@ function reduceEvents(events: readonly CardEvent[]) {
   let replyId: string | undefined;
   let finishedAt = 0;
   let finishedTools = 0;
+  let lastFailedTool: FailedTool | undefined;
   const approvals = new Map<string, CardApproval>();
   const submissions = new Map<string, SubmissionState>();
   const subagentLabels = new Map<string, string>();
@@ -219,6 +238,10 @@ function reduceEvents(events: readonly CardEvent[]) {
           frame.ok = (result?.isError ?? data.isError) !== true;
           const media = messageMedia(data.message, frame.id);
           if (media.length) frame.media = media;
+          if (frame.kind === 'tool' && frame.ok === false) {
+            frame.errorText = toolFailureSummary(data);
+            lastFailedTool = { frame, seq: event.seq, time: event.time ?? 0 };
+          }
           finishedTools += 1;
         }
         pendingTools.delete(id);
@@ -279,6 +302,8 @@ function reduceEvents(events: readonly CardEvent[]) {
     .filter((frame) => (frame.kind === 'user' || frame.kind === 'assistant') && !tailIds.has(frame.id))
     .slice(-CONVERSATION_LIMIT);
   const keepIds = new Set([...tailIds, ...keepConversation.map((frame) => frame.id)]);
+  const questions = Array.from(pendingTools).filter(([, frame]) => frame.kind === 'question');
+  const firstQuestion = questions[0]?.[0];
   return {
     frames: frames.filter((frame) => keepIds.has(frame.id)),
     phase,
@@ -291,7 +316,9 @@ function reduceEvents(events: readonly CardEvent[]) {
     replyId,
     finishedAt,
     finishedTools,
-    waitingQuestions: Array.from(pendingTools.values()).filter((frame) => frame.kind === 'question').length,
+    lastFailedTool,
+    waitingQuestions: questions.length,
+    waitingQuestionCallId: typeof firstQuestion === 'string' ? firstQuestion : undefined,
     activeTool: Array.from(pendingTools.values()).pop()?.text,
   };
 }
@@ -323,10 +350,20 @@ async function readResult(
       }
     } else events = [...records, ...events];
     if (terminal) {
-      const turn = events.findIndex((event) => (
+      let turn = events.findIndex((event) => (
         startSeq !== undefined ? event.seq === startSeq :
           (event.type === 'turn/start' || event.type === 'user/message') && event.time === outcome.startedAt
       ));
+      // Older versions could have already discarded the start before recording an outcome.
+      if (!outcome.startedAt && startSeq === undefined) {
+        for (let index = events.length - 2; index >= 0; index -= 1) {
+          if (events[index].type === 'turn/end') break;
+          if (events[index].type === 'turn/start') {
+            turn = index;
+            break;
+          }
+        }
+      }
       if (turn >= 0) {
         const scoped = events.slice(turn);
         if (scoped.slice(1, -1).some((event) => event.type === 'turn/start')) return undefined;
@@ -365,21 +402,27 @@ export function createCardFeed({
     view: ReturnType<typeof reduceEvents>;
     history?: Promise<void>;
     revision: number;
+    transcriptRevision: number;
+    lastFailedTool?: FailedTool;
     stream?: { id: string; text: string };
     discarded: Set<string>;
     childTools: Map<string, Card>;
     subagentRuns: Map<string, { runId: string; status: SubagentStatus; startedAt: number }>;
   };
   const cards = new Map<string, Card>();
+  const transcriptEpoch = randomUUID();
   const createdSessions = new Set<string>();
   type Outcome = ReturnType<typeof progressOf> & {
     outcomeId: string;
     terminalSeq?: number;
     replyId?: string;
+    nativeReplyKey?: string;
   };
   const outcomes = new Map<string, Outcome>();
   const results = new Map<string, { frames: CardFrame[]; error: string }>();
   const unread = new Set<string>();
+  const resolvingDesktopReplies = new Set<string>();
+  const checkedDesktopReplies = new WeakSet<Outcome>();
   if (outcomePath) {
     try {
       const saved = JSON.parse(readFileSync(outcomePath, 'utf8')) as unknown;
@@ -437,6 +480,7 @@ export function createCardFeed({
       nativeRunning: typeof ctx.agents?.get === 'function' ? ctx.agents.get(id)?.status === 'running' : undefined,
       view: reduceEvents([]),
       revision: 0,
+      transcriptRevision: 0,
       discarded: new Set(),
       subagentRuns: new Map(),
       childTools: new Map(),
@@ -458,8 +502,23 @@ export function createCardFeed({
       else transient.push(event);
     }
     const durable = [...sequenced.entries()].sort(([a], [b]) => a - b).map(([, event]) => event);
-    card.events = [...durable, ...transient].slice(-EVENT_LIMIT);
+    const timeline = [...durable, ...transient];
+    const cutoff = Math.max(0, timeline.length - EVENT_LIMIT);
+    const anchors = new Map<string, number>();
+    for (let index = 0; index < cutoff; index += 1) {
+      const kind = retainedEventKind(timeline[index]);
+      if (kind) anchors.set(kind, index);
+    }
+    card.events = [...Array.from(anchors.values()).sort((a, b) => a - b).map((index) => timeline[index]), ...timeline.slice(cutoff)];
     card.view = reduceEvents(card.events);
+    const recentFailure = cutoff > 0 && added.length > 1 && changedCard !== card
+      ? reduceEvents(timeline).lastFailedTool : card.view.lastFailedTool;
+    const retainedFailure = card.lastFailedTool;
+    if (recentFailure && (!retainedFailure ||
+      (recentFailure.seq !== undefined && retainedFailure.seq !== undefined
+        ? recentFailure.seq >= retainedFailure.seq : recentFailure.time >= retainedFailure.time))) {
+      card.lastFailedTool = recentFailure;
+    }
     changed(changedCard);
   }
 
@@ -468,8 +527,9 @@ export function createCardFeed({
     for (const wake of waiters) wake();
   }
 
-  function changed(card: Card): void {
+  function changed(card: Card, transcriptChanged = true): void {
     card.revision = revision + 1;
+    if (transcriptChanged) card.transcriptRevision = card.revision;
     invalidate();
   }
 
@@ -519,6 +579,14 @@ export function createCardFeed({
       }));
   }
 
+  function subagentTools(card: Card | undefined): CardFrame[] {
+    const tools = (card?.view.frames ?? []).filter((frame) => frame.kind === 'tool');
+    const recent = tools.slice(-30);
+    const failed = card?.lastFailedTool?.frame;
+    if (failed && !recent.some((frame) => frame.id === failed.id)) recent.unshift(failed);
+    return visibleFrames(recent);
+  }
+
   function subagentsOf(card: Card): SubagentCard[] {
     const ids = new Set([...card.view.subagentLabels.keys(), ...card.subagentRuns.keys()]);
     return [...ids]
@@ -527,12 +595,10 @@ export function createCardFeed({
         id,
         label: card.view.subagentLabels.get(id) || '任务 ' + id.slice(-6),
         status: card.subagentRuns.get(id)?.status ?? historicalChildStatus(card.childTools.get(id)),
-        tools: visibleFrames(
-          (card.childTools.get(id)?.view.frames ?? []).filter((frame) => frame.kind === 'tool').slice(-30),
-        ),
+        tools: subagentTools(card.childTools.get(id)),
+        failedToolId: card.childTools.get(id)?.lastFailedTool?.frame.id,
       }))
-      .sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'))
-      .slice(0, 20);
+      .sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'));
   }
 
   function historicalChildStatus(child: Card | undefined): SubagentStatus {
@@ -565,6 +631,7 @@ export function createCardFeed({
       lastUser: view.lastUser,
       approvals: active ? view.approvals : [],
       waitingQuestions: active ? view.waitingQuestions : 0,
+      waitingQuestionCallId: active ? view.waitingQuestionCallId : undefined,
     };
   }
 
@@ -586,6 +653,7 @@ export function createCardFeed({
       runId: turnSeq,
       terminalSeq,
       replyId,
+      nativeReplyKey: nativeKeyOfReply(replyId, card.events),
       phase,
       startedAt,
       finishedAt,
@@ -605,16 +673,69 @@ export function createCardFeed({
     if (changedUnread || unread.has(key)) persistUnread();
   }
 
-  function readCompletions(sessionId: string, observed: number | readonly string[]): void {
+  function nativeKeyOfReply(replyId: string | undefined, events: readonly CardEvent[]): string | undefined {
+    const match = /^(\d+):assistant$/.exec(replyId ?? '');
+    if (!match) return undefined;
+    const seq = Number(match[1]);
+    const reply = events.find((event) => event.seq === seq && event.type === 'assistant/message');
+    return desktopReplyKey(reply?.data?.turn, reply?.data?.step);
+  }
+
+  function readCompletions(sessionId: string, observed: readonly string[]): void {
     let changed = false;
     for (const item of unreadOutcomes()) {
       if (item.sessionId !== sessionId || item.phase !== 'done') continue;
-      const seen = typeof observed === 'number' ? item.finishedAt <= observed : observed.includes(item.outcomeId);
-      if (seen && unread.delete(item.outcomeId)) changed = true;
+      if (observed.includes(item.outcomeId) && unread.delete(item.outcomeId)) changed = true;
     }
     if (changed) {
       persistUnread();
       invalidate();
+    }
+  }
+
+  async function readDesktopReplies(
+    sessionId: string,
+    keys: readonly string[],
+    load: (options: { throughSeq?: number; beforeSeq?: number; maxMessages?: number }) => Promise<{
+      events: CardEvent[];
+      hasMore?: boolean;
+    }>,
+  ) {
+    const items = unreadOutcomes().filter((item) => item.sessionId === sessionId && item.phase === 'done');
+    const seen: string[] = [];
+    const unknown: Outcome[] = [];
+    const events = cards.get(sessionId)?.events ?? [];
+    for (const item of items) {
+      item.nativeReplyKey ??= nativeKeyOfReply(item.replyId, events);
+      if (item.nativeReplyKey) {
+        if (keys.includes(item.nativeReplyKey)) seen.push(item.outcomeId);
+      } else if (!checkedDesktopReplies.has(item)) unknown.push(item);
+    }
+    if (seen.length) readCompletions(sessionId, seen);
+    if (!unknown.length || resolvingDesktopReplies.has(sessionId)) return;
+    resolvingDesktopReplies.add(sessionId);
+    try {
+      for (const item of unknown) {
+        if (!unread.has(item.outcomeId)) continue;
+        let replyId = item.replyId;
+        if (!replyId) {
+          const result = await readResult(item, load);
+          replyId = result?.frames[result.frames.length - 1]?.id;
+        }
+        const seq = Number(/^(\d+):assistant$/.exec(replyId ?? '')?.[1]);
+        if (Number.isSafeInteger(seq)) {
+          const page = await load({ throughSeq: seq, maxMessages: 1 });
+          item.nativeReplyKey = nativeKeyOfReply(replyId, page.events);
+        }
+        checkedDesktopReplies.add(item);
+        if (outcomes.get(item.outcomeId) === item && item.nativeReplyKey && keys.includes(item.nativeReplyKey)) {
+          readCompletions(sessionId, [item.outcomeId]);
+        }
+      }
+    } catch {
+      // A transient journal error leaves the reminder available for the next heartbeat.
+    } finally {
+      resolvingDesktopReplies.delete(sessionId);
     }
   }
 
@@ -632,6 +753,7 @@ export function createCardFeed({
     return {
       sessionId: id,
       revision: sessionId ? (card?.revision ?? 0) : revision,
+      transcriptRevision: transcriptEpoch + ':' + (card?.transcriptRevision ?? 0),
       sessions,
       frames: card ? visibleFrames(card.view.frames) : [],
       phase: card ? phaseOf(card) : 'idle',
@@ -748,7 +870,7 @@ export function createCardFeed({
           return;
         }
         card.updatedAt = Date.now();
-        changed(card);
+        changed(card, false);
       },
       { global: true },
     );
@@ -826,7 +948,7 @@ export function createCardFeed({
         const value = frame.media?.find((item) => item.id === mediaId);
         if (value) return value;
       }
-      return undefined;
+      return owner?.lastFailedTool?.frame.media?.find((item) => item.id === mediaId);
     },
     hasMarkdownImage(sessionId: string, source: string): boolean {
       const card = cards.get(sessionId);
@@ -861,6 +983,7 @@ export function createCardFeed({
     },
     unreadOutcomes,
     readCompletions,
+    readDesktopReplies,
     readOutcome(sessionId: string, outcomeId: string): boolean {
       if (outcomes.get(outcomeId)?.sessionId !== sessionId) return false;
       if (unread.delete(outcomeId)) {
@@ -873,16 +996,13 @@ export function createCardFeed({
     waitForRevision,
     invalidate,
     stats: () => ({ events: eventCount, sessions: cards.size, lastType }),
-    loadHistory(id: string, load: () => Promise<readonly unknown[]>): Promise<void> {
-      const card = cardOf(id);
-      card.history ??= load()
-        .then((events) => update(card, events))
-        .catch((error: unknown) => {
-          card.history = undefined;
-          throw error;
-        });
-      return card.history;
+    loadHistory(id: string, events: readonly CardEvent[]): void {
+      update(cardOf(id), events);
     },
+    historyFrames(events: readonly CardEvent[]) {
+      return reduceEvents(events).frames;
+    },
+    visibleFrames,
     hasSubagent(parentId: string, childId: string): boolean {
       const parent = cards.get(parentId);
       return Boolean(parent && (parent.view.subagentLabels.has(childId) || parent.subagentRuns.has(childId)));

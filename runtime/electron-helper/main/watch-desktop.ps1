@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public static class DshWindowState {
   [StructLayout(LayoutKind.Sequential)]
@@ -20,6 +21,10 @@ public static class DshWindowState {
     public int dwFlags;
   }
   private delegate bool EnumWindowCallback(IntPtr handle, IntPtr parameter);
+  private delegate bool EnumMonitorCallback(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr parameter);
+  [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, EnumMonitorCallback callback, IntPtr parameter);
+  [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+  [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out RECT value, int size);
   [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
   [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr handle, uint command);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr handle, System.Text.StringBuilder text, int size);
@@ -32,8 +37,55 @@ public static class DshWindowState {
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr handle, System.Text.StringBuilder name, int size);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
-  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr handle, int flags);
   [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+  public struct ScreenPoint { public int x; public int y; }
+
+  private static bool Covers(RECT window, RECT area) {
+    return window.Left <= area.Left && window.Top <= area.Top && window.Right >= area.Right && window.Bottom >= area.Bottom;
+  }
+
+  public static ScreenPoint[] FullscreenPoints(uint overlayPid) {
+    var monitors = new List<MONITORINFO>();
+    EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr parameter) {
+      var info = new MONITORINFO();
+      info.cbSize = Marshal.SizeOf(info);
+      if (GetMonitorInfo(monitor, ref info)) monitors.Add(info);
+      return true;
+    }, IntPtr.Zero);
+    var covered = new HashSet<int>();
+    var fullscreen = new List<ScreenPoint>();
+    var name = new System.Text.StringBuilder(256);
+    EnumWindows(delegate(IntPtr window, IntPtr parameter) {
+      if (!IsWindowVisible(window) || IsIconic(window)) return true;
+      uint pid;
+      GetWindowThreadProcessId(window, out pid);
+      if (overlayPid != 0 && pid == overlayPid) return true;
+      if (GetClassName(window, name, name.Capacity) == 0) return true;
+      var cls = name.ToString();
+      if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" || cls == "Progman" || cls == "WorkerW") return true;
+      int cloaked;
+      if (DwmGetWindowAttribute(window, 14, out cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+      RECT bounds;
+      if (DwmGetWindowAttribute(window, 9, out bounds, Marshal.SizeOf(typeof(RECT))) != 0 && !GetWindowRect(window, out bounds)) return true;
+      for (int index = 0; index < monitors.Count; index++) {
+        if (covered.Contains(index)) continue;
+        var monitor = monitors[index];
+        bool fillsScreen = Covers(bounds, monitor.rcMonitor);
+        if (!fillsScreen && !Covers(bounds, monitor.rcWork)) continue;
+        // A normal maximized window in front can cover a fullscreen window on this monitor.
+        covered.Add(index);
+        if (!fillsScreen) continue;
+        fullscreen.Add(new ScreenPoint {
+          x = monitor.rcMonitor.Left + (monitor.rcMonitor.Right - monitor.rcMonitor.Left) / 2,
+          y = monitor.rcMonitor.Top + (monitor.rcMonitor.Bottom - monitor.rcMonitor.Top) / 2
+        });
+      }
+      return covered.Count < monitors.Count;
+    }, IntPtr.Zero);
+    fullscreen.Sort(delegate(ScreenPoint a, ScreenPoint b) { return a.x == b.x ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x); });
+    return fullscreen.ToArray();
+  }
 
   // Process.MainWindowHandle filters out hidden windows. The title and class also
   // let us recover the main window when the watcher starts after DSH went to the tray.
@@ -65,7 +117,6 @@ $targets = @(
     }
   }
 )
-$excluded = @('Shell_TrayWnd', 'Progman', 'WorkerW', 'Shell_SecondaryTrayWnd')
 $windowHandles = @{}
 $unfocused = $false
 
@@ -96,13 +147,8 @@ function Get-DshState {
     break
   }
 
-  $fullscreen = $false
-  $fullscreenPoint = 'null'
   $foreground = [DshWindowState]::GetForegroundWindow()
   if ($foreground -ne [IntPtr]::Zero -and [DshWindowState]::IsWindowVisible($foreground)) {
-    $name = New-Object System.Text.StringBuilder 256
-    [void][DshWindowState]::GetClassName($foreground, $name, $name.Capacity)
-    $class = $name.ToString()
     $foregroundPid = [uint32]0
     [void][DshWindowState]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid)
     $ownProcess = ($OwnerProcessId -gt 0) -and ($foregroundPid -eq $OwnerProcessId)
@@ -110,28 +156,17 @@ function Get-DshState {
     if (($desktopWindowPid -gt 0) -and ($foregroundPid -gt 0) -and -not $ownProcess) {
       $script:unfocused = $foregroundPid -ne $desktopWindowPid
     }
-    $rect = New-Object DshWindowState+RECT
-    if ([DshWindowState]::GetWindowRect($foreground, [ref]$rect)) {
-      $monitor = [DshWindowState]::MonitorFromWindow($foreground, 2)
-      $info = New-Object DshWindowState+MONITORINFO
-      $info.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($info)
-      if ($monitor -ne [IntPtr]::Zero -and [DshWindowState]::GetMonitorInfo($monitor, [ref]$info)) {
-        $m = $info.rcMonitor
-        $coversMonitor = ($rect.Left -le $m.Left) -and ($rect.Top -le $m.Top) -and ($rect.Right -ge $m.Right) -and ($rect.Bottom -ge $m.Bottom)
-        if ($coversMonitor -and -not $ownProcess -and ($excluded -notcontains $class) -and -not [DshWindowState]::IsIconic($foreground)) {
-          $fullscreen = $true
-          $centerX = [int](($m.Left + $m.Right) / 2)
-          $centerY = [int](($m.Top + $m.Bottom) / 2)
-          $fullscreenPoint = ('{{"x":{0},"y":{1}}}' -f $centerX, $centerY)
-        }
-      }
-    }
   }
 
   if ($desktopWindowPid -eq 0) { $script:unfocused = $false }
-  return ('{{"minimized":{0},"hidden":{1},"unfocused":{2},"fullscreen":{3},"fullscreenPoint":{4}}}' -f
+  $points = @([DshWindowState]::FullscreenPoints([uint32]$OwnerProcessId) | ForEach-Object {
+    '{{"x":{0},"y":{1}}}' -f $_.x, $_.y
+  })
+  $fullscreen = $points.Count -gt 0
+  $firstPoint = if ($fullscreen) { $points[0] } else { 'null' }
+  return ('{{"minimized":{0},"hidden":{1},"unfocused":{2},"fullscreen":{3},"fullscreenPoint":{4},"fullscreenPoints":[{5}]}}' -f
     $minimized.ToString().ToLower(), $hidden.ToString().ToLower(),
-    $script:unfocused.ToString().ToLower(), $fullscreen.ToString().ToLower(), $fullscreenPoint)
+    $script:unfocused.ToString().ToLower(), $fullscreen.ToString().ToLower(), $firstPoint, ($points -join ','))
 }
 
 if ($Minimize) {

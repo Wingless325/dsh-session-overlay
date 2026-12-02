@@ -37,6 +37,8 @@ export type SessionController = {
   create?(request: { cwd?: string; workspaceId?: string }): Promise<{ sessionId: string }>;
   attachment?(request: { sessionId: string; attachment: ImageRef }): Promise<{ data: string }>;
   cancel?(request: { sessionId: string }): { accepted: true };
+  state?(request: { sessionId: string }, signal: AbortSignal): Promise<{ queue: readonly QueuedItem[] | null }>;
+  updateQueue?(request: { sessionId: string; itemId: string; action: { kind: 'remove' } }): Promise<{ accepted: true }>;
   prompt(
     request: {
       requestId: string;
@@ -47,6 +49,47 @@ export type SessionController = {
     signal: AbortSignal,
   ): Promise<{ accepted: true }>;
 };
+
+type QueuedItem = { id: string; placement: string; rpcId?: string; content: readonly unknown[] };
+
+function userQueue(queue: readonly QueuedItem[] | null): QueuedItem[] {
+  return (queue ?? []).filter((item) => item.placement === 'queued' && typeof item.id === 'string' && Boolean(item.rpcId));
+}
+
+function queuePreview(item: QueuedItem) {
+  const text: string[] = [];
+  const attachments: string[] = [];
+  for (const value of item.content) {
+    const part = value as { type?: string; text?: unknown; name?: unknown; attachment?: { name?: unknown } } | null;
+    if (part?.type === 'text' && typeof part.text === 'string') text.push(part.text);
+    else if (part?.type === 'image' || part?.type === 'file') {
+      const name = part.attachment?.name ?? part.name;
+      attachments.push(typeof name === 'string' && name.trim() ? name.slice(0, 200) : part.type === 'image' ? '图片' : '文件');
+    }
+  }
+  const message = text.join('\n\n');
+  return { id: item.id, text: message.slice(0, 32_000), attachments,
+    ...(message.length > 32_000 ? { truncated: true } : {}) };
+}
+
+async function sessionHistoryPage(controller: SessionController, sessionId: string, signal: AbortSignal, beforeSeq?: number) {
+  const { records, hasMore } = await controller.page({
+    address: { kind: 'session', sessionId },
+    maxMessages: 30,
+    ...(beforeSeq === undefined ? {} : { beforeSeq }),
+  }, signal);
+  const events = records.map((record) => record.event as CardEvent);
+  const first = events[0]?.seq;
+  const olderBefore = hasMore && typeof first === 'number' && Number.isSafeInteger(first) && first > 0 &&
+    (beforeSeq === undefined || first < beforeSeq) ? first : null;
+  return { events, olderBefore };
+}
+
+function historyCursor(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  const seq = Number(value);
+  return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+}
 
 type ArchiveRegistry = {
   readonly archivedSessionIds: readonly string[];
@@ -195,6 +238,16 @@ export async function handleCardRoutes(
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.slice(0, 160) : '';
     if (!sessionId) return failResult('bad-request', '请选择会话');
     if (isArchived(sessionId)) return archived();
+    if (body?.question === true) {
+      const pending = desktop.interaction(sessionId);
+      const task = cardFeed.progress().find((entry) => entry.sessionId === sessionId);
+      const live = pending?.kind === 'question' ? pending : undefined;
+      if (!live && !task?.waitingQuestions) return failResult('bad-request', '这条问题已结束');
+      return okResult({ ok: true, ...desktop.navigate({
+        sessionId,
+        question: { callId: live?.callId ?? task?.waitingQuestionCallId, key: live?.key },
+      }) });
+    }
     const approvals = cardFeed.snapshot(sessionId).approvals;
     const approval = approvals.find((item) => item.id === body.approvalId);
     if (body.approvalId && !approval) return failResult('bad-request', '这条授权请求已结束');
@@ -224,11 +277,16 @@ export async function handleCardRoutes(
     const sessionId = input.url.searchParams.get('session') ?? '';
     if (!controller || !sessionId) return failResult('bad-request', '无法读取该会话');
     if (isArchived(sessionId)) return archived();
-    await cardFeed.loadHistory(sessionId, async () => {
-      const { records } = await controller.page({ address: { kind: 'session', sessionId }, maxMessages: 30 }, signal);
-      return records.map((record) => record.event);
-    });
-    return isArchived(sessionId) ? archived() : okResult(cardFeed.snapshot(sessionId));
+    const cursor = input.url.searchParams.get('before');
+    const beforeSeq = historyCursor(cursor);
+    if (cursor !== null && beforeSeq === undefined) return failResult('bad-request', '历史位置无效');
+    const { events, olderBefore } = await sessionHistoryPage(controller, sessionId, signal, beforeSeq);
+    if (isArchived(sessionId)) return archived();
+    if (beforeSeq !== undefined) {
+      return okResult({ sessionId, olderBefore, frames: cardFeed.visibleFrames(cardFeed.historyFrames(events)) });
+    }
+    cardFeed.loadHistory(sessionId, events);
+    return okResult({ ...cardFeed.snapshot(sessionId), olderBefore });
   }
   if (input.rest === 'card-outcome') {
     if (input.method !== 'GET') return methodNotAllowed();
@@ -376,11 +434,16 @@ export async function handleCardRoutes(
     const source = input.url.searchParams.get('source');
     const child = input.url.searchParams.get('child') ?? undefined;
     const outcome = input.url.searchParams.get('outcome');
+    const beforeSeq = historyCursor(input.url.searchParams.get('before'));
     if (!id || isArchived(id)) return archived();
-    const frames = outcome ? cardFeed.result(id, outcome)?.frames : undefined;
     try {
+      const frames = outcome ? cardFeed.result(id, outcome)?.frames :
+        beforeSeq !== undefined && controller && !child
+          ? cardFeed.historyFrames((await sessionHistoryPage(controller, id, signal, beforeSeq)).events) : undefined;
+      if (isArchived(id)) return archived();
+      const scoped = outcome || beforeSeq !== undefined;
       if (key) {
-        const image = outcome
+        const image = scoped
           ? frames?.find((frame) => frame.media?.some((item) => item.id === key))?.media?.find((item) => item.id === key)
           : cardFeed.media(id, key, child);
         if (image?.mediaType) {
@@ -389,7 +452,7 @@ export async function handleCardRoutes(
             : image.data;
           if (data) return okResult({ ok: true, mediaType: image.mediaType, data });
         }
-      } else if (source && controller && media && (outcome
+      } else if (source && controller && media && (scoped
         ? frames?.some((frame) => markdownSources(frame.text).includes(source))
         : cardFeed.hasMarkdownImage(id, source))) {
         const { items } = await controller.list({}, signal);
@@ -473,6 +536,55 @@ export async function handleCardRoutes(
       return result.accepted ? okResult({ ok: true }) : failResult('generate-error', 'DSH 未确认停止');
     } catch {
       return failResult('generate-error', '任务可能已经结束，请刷新后再试');
+    }
+  }
+  if (input.rest === 'card-queue') {
+    if (input.method !== 'GET' && input.method !== 'POST') return methodNotAllowed();
+    if (!controller?.state || !controller.updateQueue) return failResult('unsupported', '当前 DSH 暂不支持管理排队消息');
+    let sessionId: unknown = input.url.searchParams.get('session');
+    let itemId: unknown;
+    let restoreText: unknown;
+    let restoreAttachments: unknown;
+    if (input.method === 'POST') {
+      try {
+        const body = JSON.parse(input.body ?? '{}');
+        sessionId = body?.sessionId;
+        itemId = body?.itemId;
+        restoreText = body?.restoreText;
+        restoreAttachments = body?.restoreAttachments;
+      } catch {
+        return invalidJson();
+      }
+      if (typeof itemId !== 'string' || !itemId || itemId.length > 160) return failResult('bad-request', '找不到这条排队消息');
+    }
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 160) return failResult('bad-request', '请选择会话');
+    if (isArchived(sessionId)) return archived();
+    try {
+      const { queue } = await controller.state({ sessionId }, signal);
+      if (isArchived(sessionId)) return archived();
+      const pending = userQueue(queue);
+      if (input.method === 'GET') return okResult({ ok: true, items: pending.map(queuePreview) });
+      const item = pending.find((entry) => entry.id === itemId);
+      if (typeof itemId !== 'string' || !item) {
+        return failResult('bad-request', '这条消息已离开队列，无法撤回');
+      }
+      const preview = queuePreview(item);
+      if (restoreText !== undefined) {
+        if (preview.truncated) return failResult('bad-request', '这条消息超过浮窗草稿字数上限');
+        if (typeof restoreText !== 'string' || !restoreText.trim() || restoreText !== preview.text ||
+          JSON.stringify(restoreAttachments) !== JSON.stringify(preview.attachments)) {
+          return failResult('bad-request', '排队消息已修改，请刷新后重新确认');
+        }
+      }
+      const result = await controller.updateQueue({ sessionId, itemId, action: { kind: 'remove' } });
+      if (!result.accepted) return failResult('generate-error', 'DSH 未确认撤回，请刷新队列');
+      return okResult(restoreText === undefined ? { ok: true } : { ok: true, item: preview });
+    } catch (error) {
+      if (input.method === 'POST' && error instanceof Error &&
+        ((error as Error & { code?: string }).code === 'session/queue-item-not-found' || /no longer pending/i.test(error.message))) {
+        return failResult('bad-request', '这条消息已离开队列，无法撤回');
+      }
+      return failResult('generate-error', input.method === 'GET' ? '读取排队消息失败，请重试' : '撤回失败，请刷新队列后重试');
     }
   }
   if (input.rest === 'card-send') {

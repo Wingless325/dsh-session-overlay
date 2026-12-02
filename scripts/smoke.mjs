@@ -73,12 +73,12 @@ check('授权按钮文案', renderer.includes('去 DSH 处理') && !renderer.inc
 
 const cardJs = readFileSync(path.join(root, 'runtime/electron-helper/main/card.js'), 'utf8');
 check('窗口保持可交互', cardJs.includes('setIgnoreMouseEvents(false)') && !cardJs.includes('setIgnoreMouseEvents(!inside'));
-check('全屏按浮窗所在显示器隐藏', cardJs.includes('!blocksFullscreen()') && cardJs.includes('currentDisplay().id'));
+check('全屏按浮窗所在显示器隐藏', cardJs.includes("if (blocksFullscreen()) return 'fullscreen'") && cardJs.includes('fullscreenDisplays.includes(currentDisplay().id)'));
 
 const watcher = readFileSync(path.join(root, 'runtime/electron-helper/main/watch-desktop.ps1'), 'utf8');
 check(
   'watcher 输出最小化、托盘隐藏和全屏状态',
-  watcher.includes('"minimized"') && watcher.includes('"hidden"') && watcher.includes('"fullscreen"'),
+  watcher.includes('"minimized"') && watcher.includes('"hidden"') && watcher.includes('"fullscreenPoints"'),
 );
 check('watcher 支持 -Once', watcher.includes('[switch]$Once'));
 

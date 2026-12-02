@@ -1,8 +1,8 @@
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
-import { isDisplayMode, shortcutFromEvent, shortcutLabel, type OverlayChange, type OverlaySettings } from '../shared/card-shortcut.ts';
+import { isDisplayMode, isNotificationMode, shortcutFromEvent, shortcutLabel, type OverlayChange, type OverlaySettings } from '../shared/card-shortcut.ts';
 
 type ReactApi = typeof import('react');
-type SettingsPayload = { ok: boolean; settings?: OverlaySettings; reason?: string };
+type SettingsPayload = { ok: boolean; settings?: OverlaySettings; reason?: string; deferred?: boolean };
 type ShortcutSettingsContext = {
   slots: {
     inject(slot: string, setup: () => () => void): void;
@@ -42,6 +42,7 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
     save: '无法保存快捷键，请重试。',
     busy: '另一次浮窗设置正在保存，请稍后重试。',
     invalid: '浮窗不支持这项设置，请重新选择。',
+    'notification-unavailable': 'Windows 没有确认显示测试通知，请检查系统通知设置。',
   };
 
   function ShortcutSettings() {
@@ -128,18 +129,21 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
       const timer = setInterval(async () => {
         try {
           const { settings: remote } = await requestSettings(undefined, ctl.signal);
-          if (remote && !ctl.signal.aborted) setSettings((current) => current && ({ ...current, displays: remote.displays }));
+          if (!ctl.signal.aborted) setSettings((current) => remote
+            ? current ? { ...current, displays: remote.displays, visibility: remote.visibility } : remote
+            : current && { ...current, visibility: undefined });
         } catch {
-          // Keep the most recently available display list until the next refresh.
+          if (!ctl.signal.aborted) setSettings((current) => current && { ...current, visibility: undefined });
         }
-      }, 5000);
+      }, 2500);
       return () => { ctl.abort(); clearInterval(timer); };
     }, []);
 
     async function saveUpdate(update: OverlayChange, message: string) {
       if (busy || !settings) return;
       setBusy(true);
-      setStatus({ text: '正在保存…', error: false });
+      setStatus({ text: 'testNotification' in update ? '正在发送测试通知…' :
+        'recoverWindow' in update ? '正在找回浮窗…' : '正在保存…', error: false });
       try {
         const result = await requestSettings(update);
         if (result.settings) setSettings(result.settings);
@@ -148,7 +152,7 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
           return;
         }
         if ('accelerator' in update) setCandidate(undefined);
-        setStatus({ text: message, error: false });
+        setStatus({ text: result.deferred ? '已定位浮窗，目标屏退出全屏后会显示。' : message, error: false });
       } catch {
         setStatus({ text: '无法连接浮窗服务，请重试。', error: true });
       } finally {
@@ -166,11 +170,24 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
     const rowStyle = { display: 'flex', flexWrap: 'wrap' as const, gap: 8, alignItems: 'center' };
     const selectStyle = { ...buttonStyle, background: 'var(--dsw-alias-background-primary, #26282c)' };
     const disconnectedScreen = settings?.display.displayId && !settings.displays.some((d) => d.id === settings.display.displayId);
+    const visibilityText = settings?.visibility && {
+      visible: '浮窗正在显示',
+      paused: '自动显示已暂停',
+      fullscreen: '浮窗所在屏幕正全屏显示，浮窗已避让',
+      'desktop-active': '主窗口在前台，自动浮窗已收起',
+      dismissed: '浮窗已手动收起',
+      'waiting-running': '仅任务运行时显示，当前没有运行中的任务',
+      'waiting-pending': '仅待处理时显示，当前没有待回答或待授权的请求',
+    }[settings.visibility];
     return h(
       'section',
       { style: { display: 'grid', gap: 12, color: 'var(--dsw-alias-label-primary, inherit)' } },
       h('h2', { style: { fontSize: 16, margin: 0, fontWeight: 600 } }, '浮窗显示'),
       h('p', { style: { margin: 0, color: alternate } }, '主窗口退到后台时，浮窗按所选模式自动显示。暂停期间可用快捷键手动唤回。'),
+      h('div', { style: rowStyle },
+        h('p', { role: 'status', style: { margin: 0, color: alternate } }, visibilityText ?? '浮窗状态暂不可用'),
+        button('找回浮窗', () => void saveUpdate({ recoverWindow: true }, '浮窗已移回屏幕可见区域。'), busyActions),
+      ),
       h('label', { style: rowStyle }, '自动显示', h('select', {
         style: selectStyle,
         disabled: busyActions,
@@ -214,6 +231,20 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
         }),
         '小窗仅显示状态、用时和数量',
       ),
+      h('label', { style: rowStyle }, 'Windows 通知', h('select', {
+        style: selectStyle,
+        disabled: busyActions,
+        value: settings?.display.notificationMode ?? 'off',
+        onChange: (event: import('react').ChangeEvent<HTMLSelectElement>) => {
+          const value = event.currentTarget.value;
+          if (isNotificationMode(value)) void saveUpdate({ display: { notificationMode: value } }, '通知模式已更新。');
+        },
+      }, h('option', { value: 'off' }, '关闭'),
+      h('option', { value: 'important' }, '仅待授权、待回答和失败'),
+      h('option', { value: 'followed' }, '仅关注任务'))),
+      h('div', { style: rowStyle }, button('发送测试通知', () => void saveUpdate(
+        { testNotification: true }, 'Windows 已显示测试通知。',
+      ), busyActions)),
       h('h2', { style: { fontSize: 16, margin: 0, fontWeight: 600 } }, '唤回快捷键'),
       h(
         'p',

@@ -5,10 +5,11 @@ const path = require('node:path');
 
 const PAUSE_MS = 30 * 60 * 1000;
 const modes = new Set(['background', 'running', 'pending']);
+const notificationModes = new Set(['off', 'important', 'followed']);
 
 function createDisplaySettings(userData, screen, now = Date.now) {
   const file = path.join(userData, 'overlay-display.json');
-  let prefs = { mode: 'background', pauseUntil: null, displayId: null, privacy: false };
+  let prefs = { mode: 'background', pauseUntil: null, displayId: null, privacy: false, notificationMode: 'off' };
   try {
     const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (modes.has(stored?.mode)) prefs.mode = stored.mode;
@@ -16,6 +17,7 @@ function createDisplaySettings(userData, screen, now = Date.now) {
       prefs.pauseUntil = Math.min(stored.pauseUntil, now() + PAUSE_MS);
     if (typeof stored?.displayId === 'string' && /^-?\d{1,12}$/.test(stored.displayId)) prefs.displayId = stored.displayId;
     prefs.privacy = stored?.privacy === true;
+    prefs.notificationMode = notificationModes.has(stored?.notificationMode) ? stored.notificationMode : stored?.followNotifications === true ? 'followed' : 'off';
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('[DSH 会话浮窗] 读取显示设置失败：' + error.message);
   }
@@ -32,6 +34,7 @@ function createDisplaySettings(userData, screen, now = Date.now) {
     else if (patch.displayId === null || (typeof patch.displayId === 'string' && /^-?\d{1,12}$/.test(patch.displayId)))
       next.displayId = patch.displayId;
     else if (typeof patch.privacy === 'boolean') next.privacy = patch.privacy;
+    else if (notificationModes.has(patch.notificationMode)) next.notificationMode = patch.notificationMode;
     else return { ok: false, reason: 'invalid' };
     try {
       fs.mkdirSync(userData, { recursive: true });

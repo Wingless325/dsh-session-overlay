@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
+import { desktopReplyTurn } from '../shared/card-reply.ts';
 import { readBody, sendJson } from './http.ts';
 import type { CardDecision, CardInteraction, InteractionCommand } from '../shared/card-interaction.ts';
 import type { HostContext } from './plugin/context.ts';
@@ -11,6 +12,7 @@ export type DesktopTarget = {
   toolName?: string;
   reason?: string;
   approvalMatch?: boolean;
+  question?: { callId?: string; key?: string };
 };
 const SYNC_PATH = ROUTE_SEGMENT + '/desktop-sync';
 const TARGET_TTL = 20_000;
@@ -19,7 +21,7 @@ const INTERACTION_TTL = 6_000;
 export function createCardDesktop(
   ctx: HostContext,
   log?: { info(message: string): void },
-  onSessionViewed?: (sessionId: string, viewedAt: number) => void,
+  onSessionViewed?: (sessionId: string, replyKeys: readonly string[]) => void,
 ) {
   let currentSessionId: string | null = null;
   let sessionTitle = '';
@@ -81,8 +83,10 @@ export function createCardDesktop(
             }
             const nextId = body.sessionId || null;
             const nextTitle = typeof body.sessionTitle === 'string' ? body.sessionTitle.slice(0, 300) : '';
-            if (nextId && Number.isSafeInteger(body.viewedAt) && body.viewedAt > 0) {
-              onSessionViewed?.(nextId, Math.min(body.viewedAt, Date.now()));
+            if (nextId && Array.isArray(body.viewedReplies)) {
+              const keys = body.viewedReplies.slice(0, 60).filter((key: unknown): key is string =>
+                typeof key === 'string' && desktopReplyTurn(key) !== undefined);
+              if (keys.length) onSessionViewed?.(nextId, keys);
             }
             expireConnection();
             const changed = nextId !== currentSessionId || nextTitle !== sessionTitle || !connected;

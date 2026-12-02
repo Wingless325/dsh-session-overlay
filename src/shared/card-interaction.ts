@@ -11,7 +11,7 @@ export type QuestionAnswer = { answers: { id: string; selected: string[]; custom
 
 export type CardInteraction = { key: string; sessionId: string } & (
   | { kind: 'approval'; toolName: string; reason?: string; callId?: string }
-  | { kind: 'question'; questions: readonly QuestionItem[] }
+  | { kind: 'question'; questions: readonly QuestionItem[]; callId?: string }
 );
 
 export type CardDecision =
