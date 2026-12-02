@@ -1186,7 +1186,8 @@ function renderProgress() {
   const primaryApprovals = taskApprovals(task);
   progressReview.hidden = task?.phase !== 'waiting' || primaryApprovals.length > 1 || Boolean(disconnectedAt);
   progressReview.textContent = primaryApprovals.length ? '处理授权' : '回答问题';
-  progressTitle.textContent = task ? sessionTitle({ id: task.sessionId, lastUser: task.lastUser }) : '';
+  const hasProgress = task && (runningPhases.has(task.phase) || task.finishedAt);
+  progressTitle.textContent = hasProgress ? sessionTitle({ id: task.sessionId, lastUser: task.lastUser }) : '';
   progressTitle.title = progressTitle.textContent;
   const activeIds = new Set(tasks.map((item) => item.sessionId));
   const others = [
@@ -1213,10 +1214,10 @@ function renderProgress() {
   progressAlerts.hidden = cautions.length === 0;
   progressAlerts.textContent = cautions.join(' · ');
   progressAlerts.title = progressAlerts.textContent;
-  progressTask.hidden = !task && progressOther.hidden && progressAlerts.hidden;
+  progressTask.hidden = !hasProgress && progressOther.hidden && progressAlerts.hidden;
   renderProgressList([
     ...new Map(
-      [...hiddenQuestions, ...hiddenApprovals, ...unread, ...others, ...(task ? [task] : [])].map((item) => [
+      [...hiddenQuestions, ...hiddenApprovals, ...unread, ...others, ...(hasProgress ? [task] : [])].map((item) => [
         taskKey(item),
         item,
       ]),
@@ -1239,8 +1240,8 @@ function renderProgress() {
         agents ||
         (task.finishedTools ? '已处理 ' + task.finishedTools + ' 项工具调用' : '正在推进任务');
     else if (task.phase === 'error') detail = '展开查看任务详情';
-    else if (task.phase === 'done' || !task.finishedAt)
-      detail = task.lastReply || (task.phase === 'done' ? '可展开查看结果' : '当前会话暂无运行任务');
+    else if (task.phase === 'done') detail = '可展开查看结果';
+    else if (!task.finishedAt) detail = '当前会话暂无运行任务';
     else detail = '任务已停止';
   }
   if (disconnectedAt) detail = '连接中断，正在重试';
@@ -1481,6 +1482,7 @@ function visibility(state) {
   const newMinimization = next && nativeState && shownMinimizeCycle !== nativeState.minimizeCycle;
   const layoutChanged = next && nativeState && (expanded !== nativeState.expanded || listOpen !== nativeState.listOpen);
   if (visible === next && !newMinimization && !layoutChanged) return;
+  const reopening = next && !visible;
   visible = next;
   if (nativeState) minimizeCycle = nativeState.minimizeCycle;
   if (!visible) {
@@ -1494,16 +1496,16 @@ function visibility(state) {
     expanded = nativeState.expanded;
     document.body.dataset.mode = expanded ? 'expanded' : 'compact';
     applyListState(!expanded && nativeState.listOpen);
-    if (newMinimization) {
+    if (reopening || newMinimization) {
       currentProgress = null;
       displayedProgressTask = null;
       progressConnected = false;
       disconnectedAt = 0;
       progressActionError = undefined;
-      if (sessionId) {
-        selectSession('');
-        return;
-      }
+    }
+    if (newMinimization && sessionId) {
+      selectSession('');
+      return;
     }
   }
   restart();

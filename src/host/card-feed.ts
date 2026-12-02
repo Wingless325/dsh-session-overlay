@@ -120,7 +120,6 @@ function reduceEvents(events: readonly CardEvent[]) {
   const pendingTools = new Map<unknown, CardFrame>();
   let phase: CardPhase = 'idle';
   let lastUser = '';
-  let lastReply = '';
   let startedAt = 0;
   let turnSeq: number | undefined;
   let finishedAt = 0;
@@ -180,9 +179,7 @@ function reduceEvents(events: readonly CardEvent[]) {
       }
       case 'assistant/message': {
         push('reasoning', messageText(data.message, 'reasoning'));
-        const reply = messageText(data.message, 'text');
-        push('assistant', reply, data.message);
-        if (reply.trim()) lastReply = reply.replace(/\s+/g, ' ').trim().slice(0, 180);
+        push('assistant', messageText(data.message, 'text'), data.message);
         phase = 'working';
         break;
       }
@@ -283,7 +280,6 @@ function reduceEvents(events: readonly CardEvent[]) {
     phase,
     approvals: [...approvals.values()],
     lastUser,
-    lastReply,
     submissions,
     subagentLabels,
     startedAt,
@@ -504,7 +500,6 @@ export function createCardFeed({
       activeTool: phase === 'working' ? view.activeTool : undefined,
       activeAgents: activeAgents.length,
       lastUser: view.lastUser,
-      lastReply: view.lastReply || undefined,
       approvals: active ? view.approvals : [],
       waitingQuestions: active ? view.waitingQuestions : 0,
     };

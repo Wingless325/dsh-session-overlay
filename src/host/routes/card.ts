@@ -130,7 +130,6 @@ export async function handleCardRoutes(
           startedAt: currentRun?.startedAt ?? result?.startedAt ?? 0,
           finishedAt: result && !currentRun ? result.finishedAt : 0,
           lastUser: selection?.sessionTitle || current?.lastUser || result?.lastUser,
-          lastReply: current?.lastReply ?? result?.lastReply,
         }
       : null;
     // A terminal result is allowed to expire even without another Host event.
