@@ -1,6 +1,6 @@
 # dsh-session-overlay
 
-A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or another app is in focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, subagents) and message it directly. The window can be dragged and resized, each mode remembers its own size, and it auto-hides while a fullscreen app is focused.
+A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or when another app has focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, subagents) and message it directly. The window can be dragged and resized, each mode remembers its own size, and it auto-hides while a fullscreen app is focused.
 
 > Built on code from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (MIT License).
 > Straight up: its feature set is **basically useless** here — sprite animations, pet menu, bubbles, voice, balance, interactions, asset generation, none of it is used.
