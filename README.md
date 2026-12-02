@@ -49,7 +49,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-要求：DSH `>=0.2.1-rc.3`（compat 声明覆盖 0.2.1-rc.3 ~ 0.2.2-rc.5）、Node `>=22.12`、Windows（helper 依赖 PowerShell 与 Electron）。
+要求：DSH `>=0.2.1-rc.3`（compat 声明覆盖 0.2.1-rc.3 ~ 0.2.3-alpha.3，0.2.3-alpha.3 已实测可加载）、Node `>=22.12`、Windows（helper 依赖 PowerShell 与 Electron）。
 
 ## 构建与自检
 
