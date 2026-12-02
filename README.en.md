@@ -9,11 +9,11 @@ A floating session overlay for **DSH (DeepSeek Harness)**: minimize DSH and it c
 
 ## The bet
 
-I made a bet with a friend: **if this repo reaches 100 stars within one week starting 2026-12-02, he buys me dinner; otherwise I buy him dinner.**
+I made a bet with a friend: **if this repo reaches 20 stars within one week starting 2026-12-02, he buys me dinner; otherwise I buy him dinner.**
 
 - Start: 2026-12-02; deadline: **2026-12-09**
 - Right now: [![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
-- If you find it even slightly useful, a Star is enough — **100 is all I need**, one more and I'll never let him forget it.
+- If you find it even slightly useful, a Star is enough — **20 is all I need**, one more and I'll never let him forget it.
 - Win or lose, the code keeps getting fixed; if I win, I'll put that dinner in the release notes.
 
 ## Screenshots

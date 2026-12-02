@@ -11,11 +11,11 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 后缩成一条
 
 ## 打个赌
 
-跟朋友打了个赌：**从 2026-12-02 起一周内到 100 star，他请我吃饭；到不了，我请他。**
+跟朋友打了个赌：**从 2026-12-02 起一周内到 20 star，他请我吃饭；到不了，我请他。**
 
 - 开始：2026-12-02；截止：**2026-12-09**
 - 现在：[![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
-- 你要是觉得它还有点用，点个 Star 就行——**只要 100 个**，多一个算我输给他看。
+- 你要是觉得它还有点用，点个 Star 就行——**只要 20 个**，多一个都算我赢。
 - 不管赌输赌赢，代码都会继续修；赢了我把那顿饭写进 Release 致谢。
 
 ## 截图
