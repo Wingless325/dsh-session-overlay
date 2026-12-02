@@ -41,6 +41,7 @@ const helperFiles = [
   'card.html',
   'card.css',
   'main/card.js',
+  'main/shortcut.js',
   'main/bridge.js',
   'main/watch-desktop.ps1',
   'host-liveness.js',
@@ -50,7 +51,7 @@ for (const file of helperFiles) {
   check(`helper 文件 ${file}`, existsSync(path.join(root, 'runtime/electron-helper', file)));
 }
 
-for (const file of ['card-main.js', 'card-preload.js', 'card-renderer.js', 'card-markdown.js', 'main/card.js', 'main/bridge.js', 'host-liveness.js', 'range.js']) {
+for (const file of helperFiles.filter((name) => name.endsWith('.js'))) {
   try {
     execFileSync(process.execPath, ['--check', path.join(root, 'runtime/electron-helper', file)], { stdio: 'pipe' });
     passed += 1;

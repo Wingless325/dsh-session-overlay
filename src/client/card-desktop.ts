@@ -1,7 +1,30 @@
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
+import { registerShortcutSettings } from './shortcut-settings.ts';
+import type {
+  CardInteraction,
+  InteractionCommand,
+  InteractionReceipt,
+  QuestionAnswer,
+  QuestionItem,
+} from '../shared/card-interaction.ts';
 
 type SessionRow = { id: string; retainedBy?: { mainView?: number }; origin?: string };
-type PendingApproval = { kind: string; key: string; toolName: string; callId?: string; reason?: string };
+type PendingInteraction = { key: string } & (
+  | {
+      kind: 'approval';
+      toolName: string;
+      callId?: string;
+      reason?: string;
+      answerable?: boolean;
+      answer(value: 'allowed-once' | 'rejected'): Promise<void>;
+    }
+  | {
+      kind: 'question' | 'plan-review';
+      questions: readonly QuestionItem[];
+      getSnapshot(): { channel: 'waterfall' | 'rpc' | 'none'; closed: boolean };
+      answer(value: QuestionAnswer): Promise<void>;
+    }
+);
 type Navigation = {
   id: string;
   sessionId: string;
@@ -17,17 +40,18 @@ type ClientContext = {
   };
   uiSession: {
     sessionStatus: {
-      getSnapshot(): ReadonlyMap<string, { pendingInteraction?: PendingApproval }>;
+      getSnapshot(): ReadonlyMap<string, { pendingInteraction?: PendingInteraction }>;
       subscribe(fn: () => void): () => void;
     };
   };
   uiWorkspace: { openSession(sessionId: string): void };
   effect(fn: () => () => void, label: string): void;
+  inject(needs: string[], setup: (scope: Parameters<typeof registerShortcutSettings>[0]) => void): void;
 };
 
 declare const window: Window & {
   dshDesktop?: { protocolVersion?: number };
-  __ModuleLoader__: { load(info: { id: string; factory: () => unknown }): void };
+  __ModuleLoader__: { load(info: { id: string; factory: (require: (id: string) => unknown) => unknown }): void };
 };
 
 function apply(ctx: ClientContext): void {
@@ -38,6 +62,47 @@ function apply(ctx: ClientContext): void {
     let inFlight = false;
     let again = false;
     let ack: string | undefined;
+    let receipt: InteractionReceipt | undefined;
+
+    function interactionOf(sessionId: string, pending: PendingInteraction | undefined): CardInteraction | undefined {
+      if (!pending) return undefined;
+      if (pending.kind === 'approval') {
+        if (pending.answerable !== true) return undefined;
+        const { key, kind, toolName, callId, reason } = pending;
+        return { key, kind, sessionId, toolName, callId, reason };
+      }
+      if (pending.kind !== 'question' && pending.kind !== 'plan-review') return undefined;
+      const state = pending.getSnapshot?.();
+      if (!state || state.closed || state.channel === 'none') return undefined;
+      return { key: pending.key, kind: 'question', sessionId: sessionId, questions: pending.questions };
+    }
+
+    function interactions(): CardInteraction[] {
+      const available: CardInteraction[] = [];
+      for (const [id, state] of ctx.uiSession.sessionStatus.getSnapshot()) {
+        const item = interactionOf(id, state.pendingInteraction);
+        if (item) available.push(item);
+      }
+      return available;
+    }
+
+    async function settle(command: InteractionCommand): Promise<boolean> {
+      const { target, decision } = command;
+      const state = ctx.uiSession.sessionStatus.getSnapshot().get(target.sessionId);
+      const pending = state?.pendingInteraction;
+      const current = interactionOf(target.sessionId, pending);
+      if (!pending || !current || current.key !== target.key || current.kind !== decision.kind) return false;
+      try {
+        if (pending.kind === 'approval' && decision.kind === 'approval') {
+          await pending.answer(decision.value);
+        } else if (pending.kind !== 'approval' && decision.kind === 'question') {
+          await pending.answer(decision.value);
+        } else return false;
+        return true;
+      } catch {
+        return false;
+      }
+    }
     let navigating: string | undefined;
     let approvalObserver: MutationObserver | undefined;
     let approvalTimer: ReturnType<typeof setTimeout> | undefined;
@@ -106,14 +171,21 @@ function apply(ctx: ClientContext): void {
         const result = await fetch(ROUTE_SEGMENT + '/desktop-sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-DSH-Session-Card': 'desktop-v1' },
-          body: JSON.stringify({ sessionId, ack }),
+          body: JSON.stringify({ sessionId, ack, receipt, interactions: interactions() }),
           signal: AbortSignal.timeout(3500),
           cache: 'no-store',
         });
         if (!result.ok || stopped) return;
-        const { target } = (await result.json()) as { target: Navigation | null };
+        const { target, command } = (await result.json()) as {
+          target: Navigation | null;
+          command?: InteractionCommand | null;
+        };
         if (stopped) return;
         lastSent = sessionId;
+        if (command && command.expiresAt > Date.now() && command.id !== receipt?.id) {
+          receipt = { id: command.id, ok: await settle(command) };
+          again = true;
+        }
         if (target && target.expiresAt > Date.now() && target.id !== navigating) {
           stopApprovalFocus();
           try {
@@ -142,13 +214,14 @@ function apply(ctx: ClientContext): void {
       clearTimeout(timer);
       if (stopped) return;
       timer = setTimeout(() => {
-        if (!document.hidden) void sync(true);
+        void sync(true);
         reschedule();
       }, 1200);
     }
     const publish = () => queueMicrotask(() => void sync());
     const wake = () => void sync(true);
     const unsubscribe = ctx.sessions.list.subscribe(publish);
+    const unsubscribeInteractions = ctx.uiSession.sessionStatus.subscribe(wake);
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
     wake();
@@ -158,6 +231,7 @@ function apply(ctx: ClientContext): void {
       clearTimeout(timer);
       stopApprovalFocus();
       unsubscribe();
+      unsubscribeInteractions();
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', wake);
     };
@@ -166,5 +240,16 @@ function apply(ctx: ClientContext): void {
 
 window.__ModuleLoader__.load({
   id: 'dsh-session-overlay',
-  factory: () => ({ name: 'session-card-desktop', inject: ['sessions', 'uiWorkspace', 'uiSession'], apply }),
+  factory: (require) => ({
+    name: 'session-card-desktop',
+    inject: ['sessions', 'uiWorkspace', 'uiSession'],
+    apply(ctx: ClientContext) {
+      apply(ctx);
+      if (location.protocol !== 'dsh-app:' || location.hostname !== 'app' || !window.dshDesktop?.protocolVersion)
+        return;
+      ctx.inject(['slots', 'shortcuts'], (scope) =>
+        registerShortcutSettings(scope, require('react') as typeof import('react')),
+      );
+    },
+  }),
 });

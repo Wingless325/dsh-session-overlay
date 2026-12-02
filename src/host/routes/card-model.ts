@@ -8,7 +8,11 @@ type ModelCatalog = {
   groups: readonly {
     id: string;
     name: string;
-    models: readonly { id: string; name: string; reasoning?: { defaultEffort?: string } }[];
+    models: readonly {
+      id: string;
+      name: string;
+      reasoning?: { defaultEffort?: string; efforts?: readonly { id: string; name: string; description?: string }[] };
+    }[];
   }[];
   failures: readonly unknown[];
 };
@@ -52,6 +56,7 @@ export async function handleCardModelRoutes(
             id: model.id,
             name: model.name,
             defaultEffort: model.reasoning?.defaultEffort,
+            efforts: model.reasoning?.efforts ?? [],
           })),
         })),
         unavailable: catalog.failures.length,

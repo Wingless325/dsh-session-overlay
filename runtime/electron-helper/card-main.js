@@ -1,11 +1,12 @@
 'use strict';
 
-const { app, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
 const { createBridge } = require('./main/bridge.js');
 const { createCardWindows } = require('./main/card.js');
+const { createReopenShortcut } = require('./main/shortcut.js');
 const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('./host-liveness.js');
 
 const hostPid = parseHostPid(process.env.DSH_PET_HOST_PID);
@@ -23,6 +24,9 @@ app.whenReady().then(() => {
   const bridge = createBridge({ isBridge: true, prefix: 'dsh-session-overlay-bridge:' });
   const callback = bridge.startCallback();
   const card = createCardWindows();
+  const shortcut = createReopenShortcut(globalShortcut, app.getPath('userData'), card.toggleVisibility);
+  let shortcutTimer;
+  let shortcutReceipt;
 
   async function request(route, query, body, timeoutMs) {
     if (!bridge.callbackUrl()) throw new Error('会话服务正在启动');
@@ -37,6 +41,26 @@ app.whenReady().then(() => {
     return JSON.parse(result.body);
   }
 
+  async function syncShortcut() {
+    if (quitting) return;
+    let delay = 0;
+    try {
+      const result = await request(
+        'card-shortcut-sync',
+        undefined,
+        { settings: shortcut.state(), receipt: shortcutReceipt },
+        15_000,
+      );
+      const command = result?.command;
+      if (!quitting && command && command.expiresAt > Date.now() && command.id !== shortcutReceipt?.id) {
+        shortcutReceipt = { id: command.id, ...shortcut.change(command.accelerator) };
+      }
+    } catch {
+      delay = 1000;
+    }
+    if (!quitting) shortcutTimer = setTimeout(syncShortcut, delay);
+  }
+
   function handle(channel, action) {
     ipcMain.handle(channel, (event, ...args) => {
       if (!card.owns(event.senderFrame)) throw new Error('会话浮窗已关闭');
@@ -46,26 +70,44 @@ app.whenReady().then(() => {
 
   handle('dsh-card:sessions', (focus) => request('card-sessions', focus ? { focus } : undefined));
   handle('dsh-card:history', (session) => request('card-history', { session }));
+  handle('dsh-card:subagent', (session, child) => request('card-subagent', { session, child }));
   handle('dsh-card:state', (session, since) => request('card-state', { session, since }));
   handle('dsh-card:progress', (since) => request('card-progress', { since }, undefined, 11_000));
   handle('dsh-card:progress-list', (open) => card.setProgressList(open === true));
   handle('dsh-card:expand', (expanded) => card.setExpanded(expanded === true));
-  handle('dsh-card:send', async (body) => {
-    const result = await request('card-send', undefined, body);
-    if (result?.ok) {
-      // 从浮窗发消息时不要把主窗口弹出来：短暂保持浮窗可见，并把主窗口按回去。
-      card.keepVisibleFor(2500);
-      if (hostMinimized) setTimeout(minimizeHost, 700);
+  handle('dsh-card:read-outcome', (body) => request('card-read-outcome', undefined, body));
+  handle('dsh-card:new-session', (sessionId) => request('card-new-session', undefined, { sessionId }));
+  handle('dsh-card:image', (query) => request('card-image', query));
+  ipcMain.handle('dsh-card:pick-files', async (event, sessionId) => {
+    if (!card.owns(event.senderFrame)) throw new Error('会话浮窗已关闭');
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const selection = await dialog.showOpenDialog(owner, {
+      title: '添加附件',
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (selection.canceled) return [];
+    const results = [];
+    for (const file of selection.filePaths) {
+      try {
+        results.push(await request('card-upload', undefined, { sessionId, file }, 125_000));
+      } catch {
+        results.push({ ok: false, message: '无法添加 ' + path.basename(file) });
+      }
     }
-    return result;
+    return results;
   });
+  handle('dsh-card:send', (body) => request('card-send', undefined, body));
+  handle('dsh-card:interaction', (session) => request('card-interaction', { session }));
+  handle('dsh-card:decide', (body) => request('card-interaction', undefined, body, 8_000));
+  handle('dsh-card:archive-session', (sessionId) => request('card-archive', undefined, { sessionId }));
+  handle('dsh-card:stop-turn', (sessionId) => request('card-stop', undefined, { sessionId }));
   handle('dsh-card:model', (session) => request('card-model', { session }));
   handle('dsh-card:models', () => request('card-models'));
   handle('dsh-card:select-model', (body) => request('card-model', undefined, body));
   handle('dsh-card:dismiss', () => card.dismiss());
   handle('dsh-card:interactive', (on) => card.setInteractive(on === true));
   handle('dsh-card:drag-start', (x, y) => card.startDrag(Number(x), Number(y)));
-  handle('dsh-card:drag-move', (x, y) => card.moveDrag(Number(x), Number(y)));
+  handle('dsh-card:drag-move', () => card.moveDrag());
   handle('dsh-card:drag-end', () => card.endDrag());
   handle('dsh-card:resize-start', (edge, x, y) => card.startResize(edge, x, y));
   handle('dsh-card:resize-move', (x, y) => card.moveResize(x, y));
@@ -83,41 +125,13 @@ app.whenReady().then(() => {
       if (navigation?.id) await request('card-open-cancel', undefined, { id: navigation.id }).catch(() => {});
       throw error;
     }
+    card.dismiss();
     return { ok: true };
   });
 
   let watcher;
   let restart;
-  let hostMinimized = false;
   let quitting = false;
-  function minimizeHost() {
-    if (!(desktopPid > 0)) return;
-    const powershell = path.join(
-      process.env.SystemRoot || 'C:\\Windows',
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe',
-    );
-    const child = spawn(
-      powershell,
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        path.join(__dirname, 'main', 'watch-desktop.ps1'),
-        '-DesktopProcessId',
-        String(desktopPid),
-        '-Minimize',
-      ],
-      { windowsHide: true, stdio: 'ignore' },
-    );
-    child.unref();
-  }
-
   function watchDesktop() {
     const powershell = path.join(
       process.env.SystemRoot || 'C:\\Windows',
@@ -156,20 +170,19 @@ app.whenReady().then(() => {
         return;
       }
       if (!state || typeof state !== 'object') return;
-      hostMinimized = state.minimized === true;
       console.log('[DSH card] minimized=' + Boolean(state.minimized) + ' fullscreen=' + Boolean(state.fullscreen));
-      card.setFullscreen(state.fullscreen === true);
-      card.setHostMinimized(state.minimized === true);
+      card.setDesktopState(state.minimized === true, state.fullscreen === true);
     });
     watcher.stderr.on('data', (chunk) => console.error('[DSH 会话浮窗] 窗口检测：' + String(chunk).trim()));
     watcher.on('error', (error) => console.error('[DSH 会话浮窗] 窗口检测启动失败：' + error.message));
     watcher.once('close', () => {
       lines.close();
-      card.setHostMinimized(false);
+      card.setDesktopState(false, false);
       if (!quitting) restart = setTimeout(watchDesktop, 2500);
     });
   }
   watchDesktop();
+  void syncShortcut();
 
   const liveness = setInterval(() => {
     if (hostPid && hostIsGone(hostPid)) app.quit();
@@ -178,6 +191,8 @@ app.whenReady().then(() => {
     quitting = true;
     clearInterval(liveness);
     clearTimeout(restart);
+    clearTimeout(shortcutTimer);
+    shortcut.dispose();
     watcher?.kill();
     card.destroy();
     callback.close();

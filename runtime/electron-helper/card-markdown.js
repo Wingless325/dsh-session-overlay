@@ -1,15 +1,22 @@
 'use strict';
 
 // The transcript is model output. Build only known DOM elements and treat all source HTML as text.
-function renderCardMarkdown(target, source) {
+function renderCardMarkdown(target, source, appendImage) {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   let line = 0;
 
   function appendInline(parent, text) {
-    const tokens = /(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/g;
+    const tokens = /!\[([^\]\r\n]*)\]\((<[^>\r\n]+>|[^)\r\n]+)\)|(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/g;
     let start = 0;
     for (const match of text.matchAll(tokens)) {
       parent.append(text.slice(start, match.index));
+      if (match[2]) {
+        const source = match[2].trim().replace(/^<|>$/g, '');
+        if (appendImage) appendImage(parent, source, match[1]);
+        else parent.append(match[0]);
+        start = match.index + match[0].length;
+        continue;
+      }
       const code = match[0].startsWith('\x60');
       const span = document.createElement(code ? 'code' : 'strong');
       span.textContent = match[0].slice(code ? 1 : 2, code ? -1 : -2);

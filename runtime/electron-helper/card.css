@@ -64,9 +64,6 @@ button,
   border-bottom: 1px solid var(--line);
   user-select: none;
 }
-.window-grip {
-  height: 100%;
-}
 .window-actions {
   flex: 0 0 auto;
   display: flex;
@@ -106,10 +103,10 @@ button,
 }
 .sessions {
   display: flex;
-  min-width: 0;
   align-self: stretch;
-  padding: 0 3px;
-  gap: 3px;
+  min-width: 0;
+  gap: 2px;
+  padding: 0 2px 0 3px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
@@ -118,64 +115,61 @@ button,
 .session-tab {
   display: flex;
   align-items: stretch;
-  flex: 0 0 auto;
   min-width: 0;
-  max-width: 205px;
+  max-width: 248px;
+  flex: 0 0 auto;
   border-bottom: 2px solid transparent;
+}
+.session-tab.is-selected {
+  border-bottom-color: var(--accent);
 }
 .session {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 8px;
-  padding: 0 5px 0 10px;
+  gap: 7px;
   color: var(--secondary);
+  padding: 0 2px 0 9px;
   font-size: 12px;
-}
-.tab-close {
-  flex: 0 0 20px;
-  align-self: center;
-  margin-right: 2px;
-  width: 20px;
-  height: 21px;
-  padding: 0;
-  color: var(--secondary);
-  font-size: 15px;
-  line-height: 1;
-}
-.tab-close:hover {
-  color: var(--text);
-}
-.session span:last-child {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.session-tab.is-selected {
-  background: var(--chrome);
-  border-bottom-color: var(--accent);
 }
 .session[aria-current='true'] {
   color: var(--text);
 }
-.dot {
-  width: 6px;
+.session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-dot {
+  flex: 0 0 6px;
   height: 6px;
-  flex: none;
   background: #748196;
 }
-.dot[data-phase='thinking'],
-.dot[data-phase='working'] {
+.session-dot[data-phase='thinking'],
+.session-dot[data-phase='working'],
+.session-dot[data-phase='replying'] {
   background: var(--accent);
 }
-.dot[data-phase='waiting'] {
+.session-dot[data-phase='waiting'] {
   background: var(--amber);
 }
-.dot[data-phase='done'] {
-  background: var(--green);
-}
-.dot[data-phase='error'] {
+.session-dot[data-phase='error'] {
   background: var(--red);
+}
+.session-archive {
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--secondary);
+  margin: 0 4px;
+  padding: 1px 3px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.session-archive:hover:not(:disabled) {
+  color: var(--text);
+}
+.window-actions #stop-turn {
+  color: var(--red);
 }
 .transcript {
   overflow-anchor: none;
@@ -459,10 +453,21 @@ button,
   color: #b9a9ed;
 }
 .subagent-row {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  padding: 3px 0 1px 16px;
+  margin: 3px 0 2px 12px;
+  border-left: 1px solid var(--line);
+  padding: 0 6px 0 9px;
+}
+.subagent-row > summary {
+  padding: 3px 0;
+}
+.subagent-tools {
+  padding: 0 0 4px 12px;
+  overflow-wrap: anywhere;
+}
+.subagent-history {
+  padding: 0 4px 2px 12px;
+  color: var(--secondary);
+  font-size: 12px;
 }
 .subagent-label {
   overflow: hidden;
@@ -627,6 +632,9 @@ body[data-progress-list='open'] .progress-card {
   white-space: nowrap;
 }
 #progress-alerts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--amber);
 }
 .progress-list {
@@ -802,4 +810,163 @@ body[data-progress-list='open'] .progress-card {
 #model-apply:disabled {
   background: var(--surface);
   color: var(--secondary);
+}
+
+#effort-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 9px;
+}
+#model-effort {
+  color: var(--text);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 3px;
+  font: inherit;
+}
+
+.window-actions #interaction-open {
+  color: var(--amber);
+}
+#interaction-dialog {
+  width: min(570px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  background: var(--chrome);
+  color: var(--text);
+  border: 1px solid var(--line);
+  padding: 12px;
+}
+#interaction-dialog::backdrop {
+  background: #090c1280;
+}
+#interaction-content {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+#interaction-content fieldset {
+  min-width: 0;
+  border: 1px solid var(--line);
+  margin: 0 0 8px;
+}
+#interaction-content label {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0;
+}
+#interaction-content input[type='text'] {
+  width: 100%;
+  color: var(--text);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 4px 6px;
+  font: inherit;
+}
+#interaction-content p {
+  margin: 4px 0;
+}
+#interaction-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+#interaction-actions button {
+  border-color: var(--line);
+  padding: 2px 10px;
+}
+#interaction-actions button[type='submit'] {
+  background: var(--accent);
+  color: var(--canvas);
+}
+#interaction-actions button:disabled {
+  opacity: 0.5;
+}
+#interaction-status {
+  color: var(--secondary);
+}
+#interaction-status[data-error='true'] {
+  color: var(--red);
+}
+.subagent-state {
+  margin-left: 10px;
+}
+
+.frame-media {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+}
+.message-img {
+  display: block;
+  max-width: min(100%, 320px);
+  max-height: 240px;
+  object-fit: contain;
+  border: 1px solid var(--line);
+}
+button.media-image {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+  align-items: center;
+}
+.media-file {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+}
+#image-preview {
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  padding: 8px;
+  background: var(--chrome);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+#image-preview img {
+  display: block;
+  max-width: calc(100vw - 44px);
+  max-height: calc(100vh - 76px);
+  object-fit: contain;
+}
+.draft-files {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 5px;
+  flex-wrap: wrap;
+  max-height: 64px;
+  overflow: auto;
+}
+.draft-file {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  padding-left: 5px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--secondary);
+}
+.draft-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#composer #pick-files {
+  align-self: stretch;
+  color: var(--secondary);
+  border-color: var(--line);
+  padding-inline: 6px;
+}
+.window-actions #new-session {
+  font-size: 16px;
+  padding-inline: 8px;
 }

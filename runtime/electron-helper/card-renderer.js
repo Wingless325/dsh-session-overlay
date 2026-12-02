@@ -2,16 +2,29 @@
 
 const bridge = window.cardBridge;
 const sessionsNode = document.getElementById('sessions');
+const stopTurn = document.getElementById('stop-turn');
+const interactionOpen = document.getElementById('interaction-open');
+const interactionDialog = document.getElementById('interaction-dialog');
+const interactionTitle = document.getElementById('interaction-title');
+const interactionForm = document.getElementById('interaction-form');
+const interactionContent = document.getElementById('interaction-content');
+const interactionStatus = document.getElementById('interaction-status');
+const interactionActions = document.getElementById('interaction-actions');
 const transcript = document.getElementById('transcript');
 const messages = document.getElementById('messages');
 const draft = document.getElementById('draft');
 const send = document.getElementById('send');
+const newSessionButton = document.getElementById('new-session');
+const pickFilesButton = document.getElementById('pick-files');
+const draftFiles = document.getElementById('draft-files');
 const status = document.getElementById('status');
 const targetLabel = document.getElementById('target');
 const modelTrigger = document.getElementById('model-trigger');
 const modelLabel = document.getElementById('model-label');
 const modelPicker = document.getElementById('model-picker');
 const modelOptions = document.getElementById('model-options');
+const effortField = document.getElementById('effort-field');
+const modelEffort = document.getElementById('model-effort');
 const modelMessage = document.getElementById('model-message');
 const modelApply = document.getElementById('model-apply');
 const modelSupported =
@@ -41,24 +54,28 @@ const phases = {
 };
 
 const drafts = new Map();
+const stagedFiles = new Map();
 const submissions = new Map();
 const thoughtExpanded = new Set();
-const dismissedTabs = new Set();
-try {
-  const saved = JSON.parse(localStorage.getItem('dsh-card-dismissed-tabs') || '[]');
-  if (Array.isArray(saved)) for (const id of saved) if (typeof id === 'string') dismissedTabs.add(id);
-} catch {
-  // Closing tabs still works for this window when local storage is unavailable.
-}
-let lastDesktopSession;
+const archivingSessions = new Set();
+const runningPhases = new Set(['thinking', 'working', 'replying', 'waiting']);
+const stoppingTurns = new Set();
 let sessions = [];
 let sessionId = '';
 let revision = -1;
 let requestEpoch = 0;
 let refreshTimer;
+let interactionTimer;
+let pendingInteraction;
+let presentedInteraction;
+let interactionSending = false;
+let interactionAutoOpen;
+let questionInputs = [];
 let pollTimer;
 let phase = 'idle';
 let visible = Boolean(!bridge.onVisibility && !document.hidden);
+let minimizeCycle;
+let shownMinimizeCycle;
 let manualSelection = false;
 let connected = false;
 let reading = false;
@@ -83,8 +100,8 @@ let listOpen = false;
 let listChanging = false;
 let listSignature = '';
 let progressActionError;
-const seenFailures = new Set();
-let pendingFailureReview;
+const seenOutcomes = new Set();
+let pendingOutcomeReview;
 let progressClock;
 document.body.dataset.mode = expanded ? 'expanded' : 'compact';
 
@@ -161,7 +178,7 @@ function updateModelTrigger(session) {
   modelTrigger.disabled = !session || Boolean(modelSwitchSession) || submission(sessionId).sending;
   modelLabel.textContent =
     modelSwitchSession === sessionId && sessionId ? '正在切换' : getModelName(selectedModel) || '选择模型';
-  const running = ['thinking', 'working', 'replying', 'waiting'].includes(phase);
+  const running = runningPhases.has(phase);
   modelTrigger.title =
     running && lastUsedModel && selectedModel && !sameModel(lastUsedModel, selectedModel)
       ? '本轮最近使用 ' + getModelName(lastUsedModel) + '，后续使用 ' + getModelName(selectedModel)
@@ -175,10 +192,14 @@ async function refreshCurrentModel(id) {
   try {
     const result = await bridge.model(id);
     if (serial !== modelReadSerial || id !== sessionId || result?.ok !== true) return;
+    const firstRead = !selectedModel;
     selectedModel = result.selected;
     lastUsedModel = result.lastUsed;
     updateModelTrigger(sessions.find((item) => item.id === id));
-    if (modelPicker.open) updateModelPickerControls();
+    if (modelPicker.open && firstRead && !pickerChoice()) {
+      modelOptions.selectedIndex = modelChoices.findIndex((item) => sameModel(item, selectedModel));
+      renderModelEfforts();
+    } else if (modelPicker.open) updateModelPickerControls();
   } catch {
     // The next session refresh retries after the host reconnects.
   } finally {
@@ -195,11 +216,34 @@ function pickerChoice() {
   return modelOptions.value ? modelChoices[Number(modelOptions.value)] : undefined;
 }
 
+function renderModelEfforts() {
+  const choice = pickerChoice();
+  const defaultChoice = choice?.efforts.find((effort) => effort.id === choice.defaultEffort);
+  const automatic = node('option', '', defaultChoice ? '默认 · ' + defaultChoice.name : '默认');
+  automatic.value = '';
+  modelEffort.replaceChildren(
+    automatic,
+    ...(choice?.efforts || []).map((effort) => {
+      const option = node('option', '', effort.name || effort.id);
+      option.value = effort.id;
+      option.title = effort.description || '';
+      return option;
+    }),
+  );
+  effortField.hidden = !choice?.efforts.length;
+  modelEffort.value = sameModel(choice, selectedModel) ? selectedModel.reasoningEffort || '' : '';
+  if (modelEffort.selectedIndex < 0) modelEffort.value = '';
+  updateModelPickerControls();
+}
+
 function updateModelPickerControls() {
   const choice = pickerChoice();
   modelOptions.disabled = !modelChoices.length || Boolean(modelSwitchSession);
-  modelApply.disabled = !choice || sameModel(choice, selectedModel) || Boolean(modelSwitchSession);
-  modelApply.textContent = modelSwitchSession ? '正在切换' : '切换';
+  modelEffort.disabled = Boolean(modelSwitchSession);
+  const sameEffort = (modelEffort.value || undefined) === selectedModel?.reasoningEffort;
+  const same = sameModel(choice, selectedModel);
+  modelApply.disabled = !choice || (same && sameEffort) || Boolean(modelSwitchSession);
+  modelApply.textContent = modelSwitchSession ? '正在应用' : same ? '应用' : '切换';
 }
 
 function closeModelPicker() {
@@ -214,6 +258,7 @@ async function openModelPicker() {
   modelPickerSession = id;
   const serial = ++modelCatalogSerial;
   modelOptions.replaceChildren();
+  effortField.hidden = true;
   modelOptions.disabled = true;
   modelApply.disabled = true;
   setModelMessage('正在读取可用模型…');
@@ -233,7 +278,8 @@ async function openModelPicker() {
           model: model.id,
           name: model.name || model.id,
           provider: provider.id,
-          reasoningEffort: model.defaultEffort,
+          defaultEffort: model.defaultEffort,
+          efforts: model.efforts ?? [],
         };
         modelChoices.push(choice);
         const option = node('option', '', choice.name);
@@ -249,7 +295,7 @@ async function openModelPicker() {
     setModelMessage(
       modelChoices.length === 0 ? '暂无可选模型' : result.unavailable ? result.unavailable + ' 个服务商暂不可用' : '',
     );
-    updateModelPickerControls();
+    renderModelEfforts();
     updateModelTrigger(sessions.find((item) => item.id === id));
     if (modelChoices.length) modelOptions.focus();
   } catch (error) {
@@ -264,15 +310,16 @@ async function applyModelChoice() {
   modelSwitchSession = id;
   modelReadSerial += 1;
   modelReading = '';
+  const reasoningEffort = modelEffort.value || undefined;
   updateComposer();
   updateModelPickerControls();
-  setModelMessage('正在切换模型…');
+  setModelMessage('正在应用模型设置…');
   try {
     const result = await bridge.selectModel({
       sessionId: id,
       provider: choice.provider,
       model: choice.model,
-      reasoningEffort: choice.reasoningEffort,
+      reasoningEffort,
     });
     if (!result?.ok) throw new Error(result?.message || '切换失败，请重试');
     if (id === sessionId) {
@@ -297,10 +344,84 @@ function updateComposer() {
   targetLabel.textContent = selected ? '发送到 ' + sessionTitle(selected) : '请选择会话';
   targetLabel.title = targetLabel.textContent;
   const sending = selected && submission(sessionId).sending;
-  send.disabled = !selected || sending || modelSwitchSession === sessionId || !draft.value.trim();
+  const files = stagedFiles.get(sessionId) ?? [];
+  const picking = selected && submission(sessionId).picking;
+  send.disabled =
+    !selected || sending || picking || modelSwitchSession === sessionId || (!draft.value.trim() && !files.length);
+  pickFilesButton.disabled = !selected || picking || sending || typeof bridge.pickFiles !== 'function';
+  pickFilesButton.textContent = picking ? '添加中' : '附件';
+  renderDraftFiles(files, Boolean(sending || picking));
   send.firstChild.textContent = sending ? '提交中 ' : '发送 ';
   updateModelTrigger(selected);
+  renderStopTurn();
   updateStatus();
+}
+
+function renderDraftFiles(files, disabled) {
+  const signature = JSON.stringify([sessionId, files, disabled]);
+  if (draftFiles.dataset.signature === signature) return;
+  draftFiles.dataset.signature = signature;
+  draftFiles.hidden = !files.length;
+  draftFiles.replaceChildren(
+    ...files.map((file) => {
+      const chip = node('span', 'draft-file');
+      const label = node('span', '', file.name);
+      label.title = file.name;
+      const remove = node('button', '', '×');
+      remove.type = 'button';
+      remove.disabled = disabled;
+      remove.setAttribute('aria-label', '移除附件 ' + file.name);
+      remove.addEventListener('click', () => {
+        stagedFiles.set(
+          sessionId,
+          files.filter((item) => item !== file),
+        );
+        updateComposer();
+      });
+      chip.append(label, remove);
+      return chip;
+    }),
+  );
+}
+
+async function pickAttachments() {
+  const id = sessionId;
+  if (!id || pickFilesButton.disabled) return;
+  const state = submission(id);
+  state.picking = true;
+  state.error = undefined;
+  updateComposer();
+  try {
+    const results = await bridge.pickFiles(id);
+    const ready = results.filter((item) => item?.ok && item.receiptId);
+    if (ready.length) stagedFiles.set(id, [...(stagedFiles.get(id) ?? []), ...ready]);
+    const firstFailure = results.find((item) => item?.ok === false);
+    if (firstFailure) state.error = firstFailure.message;
+  } catch (error) {
+    state.error = error.message || '无法添加附件';
+  } finally {
+    state.picking = false;
+    updateComposer();
+  }
+}
+
+async function startNewSession() {
+  if (newSessionButton.disabled) return;
+  const cycle = minimizeCycle;
+  newSessionButton.disabled = true;
+  try {
+    const result = await bridge.newSession(sessionId);
+    if (!result?.ok || !result.sessionId) throw new Error(result?.message || '新建会话失败');
+    if (!visible || !expanded || cycle !== minimizeCycle) return;
+    manualSelection = true;
+    sessions = [{ id: result.sessionId, lastUser: '新会话', phase: 'idle' }, ...sessions];
+    selectSession(result.sessionId);
+    draft.focus();
+  } catch (error) {
+    setStatus(error.message || '新建会话失败', true);
+  } finally {
+    newSessionButton.disabled = false;
+  }
 }
 
 function showEmpty(text) {
@@ -308,42 +429,241 @@ function showEmpty(text) {
 }
 
 function renderSessions() {
-  if (!sessionsNode) return;
-  const focused = document.activeElement?.dataset;
-  const list = document.createDocumentFragment();
+  const rows = new Map(Array.from(sessionsNode.children, (row) => [row.dataset.sessionTab, row]));
+  let before = sessionsNode.firstElementChild;
   for (const session of sessions) {
-    const tab = node('div', 'session-tab');
-    const button = node('button', 'session');
-    const dot = node('span', 'dot');
-    dot.dataset.phase = session.phase;
-    dot.setAttribute('aria-hidden', 'true');
+    let row = rows.get(session.id);
+    if (!row) {
+      row = node('div', 'session-tab');
+      row.dataset.sessionTab = session.id;
+      const tab = node('button', 'session');
+      tab.type = 'button';
+      tab.dataset.session = session.id;
+      const dot = node('span', 'session-dot');
+      dot.setAttribute('aria-hidden', 'true');
+      tab.append(dot, node('span', 'session-title'));
+      const archive = node('button', 'session-archive', '归档');
+      archive.type = 'button';
+      archive.dataset.archiveSession = session.id;
+      row.append(tab, archive);
+    }
+    rows.delete(session.id);
+    const [tab, archive] = row.children;
     const title = sessionTitle(session);
-    button.append(dot, node('span', '', title));
-    button.dataset.session = session.id;
-    button.title = title;
+    tab.title = title;
+    tab.firstElementChild.dataset.phase = session.phase;
+    if (tab.lastElementChild.textContent !== title) tab.lastElementChild.textContent = title;
     const selected = session.id === sessionId;
-    button.setAttribute('aria-current', String(selected));
-    tab.classList.toggle('is-selected', selected);
-    const close = node('button', 'tab-close', '×');
-    close.type = 'button';
-    close.dataset.dismissSession = session.id;
-    close.title = '关闭浮窗标签';
-    close.setAttribute('aria-label', '关闭标签 ' + title);
-    tab.append(button, close);
-    list.append(tab);
+    row.classList.toggle('is-selected', selected);
+    tab.setAttribute('aria-current', String(selected));
+    archive.title = '归档 ' + title;
+    archive.setAttribute('aria-label', archive.title);
+    archive.disabled = typeof bridge.archiveSession !== 'function' || archivingSessions.has(session.id);
+    if (row !== before) sessionsNode.insertBefore(row, before);
+    before = row.nextElementSibling;
   }
-  sessionsNode.replaceChildren(list);
-  if (focused?.session || focused?.dismissSession) {
-    Array.from(sessionsNode.querySelectorAll('button'))
-      .find((el) =>
-        focused.session ? el.dataset.session === focused.session : el.dataset.dismissSession === focused.dismissSession,
-      )
-      ?.focus({ preventScroll: true });
+  for (const row of rows.values()) row.remove();
+}
+
+async function archiveSession(id) {
+  if (archivingSessions.has(id) || !sessions.some((session) => session.id === id)) return;
+  archivingSessions.add(id);
+  renderSessions();
+  try {
+    const result = await bridge.archiveSession(id);
+    if (!result?.ok) throw new Error(result?.message || '归档失败');
+    sessions = sessions.filter((session) => session.id !== id);
+    if (id === sessionId) {
+      manualSelection = true;
+      selectSession('');
+    } else {
+      renderSessions();
+      restart();
+    }
+    setStatus('已归档');
+  } catch (error) {
+    setStatus(error.message || '归档失败', true);
+  } finally {
+    archivingSessions.delete(id);
+    renderSessions();
+  }
+}
+
+function renderStopTurn() {
+  stopTurn.hidden = typeof bridge.stopTurn !== 'function' || !sessionId || !runningPhases.has(phase);
+  stopTurn.disabled = stoppingTurns.has(sessionId);
+  stopTurn.textContent = stopTurn.disabled ? '正在停止' : '停止任务';
+}
+
+async function requestStopTurn() {
+  const id = sessionId;
+  if (!id || stopTurn.hidden || stoppingTurns.has(id)) return;
+  stoppingTurns.add(id);
+  renderStopTurn();
+  try {
+    const result = await bridge.stopTurn(id);
+    if (!result?.ok) throw new Error(result?.message || '停止失败');
+    if (id === sessionId && runningPhases.has(phase)) setStatus('已请求停止');
+  } catch (error) {
+    if (id === sessionId) setStatus(error.message || '停止失败', true);
+  } finally {
+    stoppingTurns.delete(id);
+    renderStopTurn();
+  }
+}
+
+function setInteractionStatus(text, error = false) {
+  interactionStatus.textContent = text;
+  interactionStatus.dataset.error = String(error);
+}
+
+function closeInteraction() {
+  if (interactionDialog.open) interactionDialog.close();
+  presentedInteraction = undefined;
+  interactionSending = false;
+}
+
+function updateInteraction() {
+  interactionOpen.hidden = !pendingInteraction;
+  interactionOpen.textContent = pendingInteraction?.kind === 'approval' ? '处理授权' : '回答问题';
+  if (presentedInteraction && pendingInteraction?.key !== presentedInteraction.key && !interactionSending) {
+    setInteractionStatus('这条请求已处理或暂不可用', true);
+    for (const button of interactionActions.children) button.disabled = true;
+  }
+  if (interactionAutoOpen === sessionId && pendingInteraction && !interactionDialog.open && !modelPicker.open) {
+    interactionAutoOpen = undefined;
+    openInteraction();
+  }
+}
+
+async function watchInteraction(epoch) {
+  if (typeof bridge.interaction !== 'function' || !sessionId) return;
+  const id = sessionId;
+  try {
+    const result = await bridge.interaction(id);
+    if (epoch !== requestEpoch || id !== sessionId) return;
+    pendingInteraction = result?.ok && result.interaction?.sessionId === id ? result.interaction : undefined;
+  } catch {
+    if (epoch !== requestEpoch || id !== sessionId) return;
+    pendingInteraction = undefined;
+  }
+  updateInteraction();
+  if (visible && expanded && epoch === requestEpoch) {
+    interactionTimer = setTimeout(() => void watchInteraction(epoch), 1400);
+  }
+}
+
+function renderQuestion(item, index) {
+  const field = node('fieldset');
+  field.append(node('legend', '', item.question));
+  if (item.detail) {
+    const detail = node('div', 'markdown');
+    renderCardMarkdown(detail, item.detail);
+    field.append(detail);
+  }
+  const options = (item.options || []).map((choice) => {
+    const label = node('label');
+    const option = node('input');
+    option.type = item.multiSelect ? 'checkbox' : 'radio';
+    option.name = 'question-' + index;
+    option.value = choice.label;
+    const labelText = node('span', '', choice.label);
+    if (choice.description) {
+      labelText.append(node('small', '', ' · ' + choice.description));
+    }
+    label.append(option, labelText);
+    field.append(label);
+    return option;
+  });
+  let custom;
+  if (!item.intent) {
+    custom = node('input');
+    custom.type = 'text';
+    custom.maxLength = 32000;
+    custom.placeholder = options.length ? '其他答案' : '输入答案';
+    custom.setAttribute('aria-label', custom.placeholder + ' · ' + item.question);
+    custom.addEventListener('input', () => {
+      if (!item.multiSelect && custom.value.trim()) for (const option of options) option.checked = false;
+    });
+    if (!item.multiSelect)
+      for (const option of options)
+        option.addEventListener('change', () => {
+          custom.value = '';
+        });
+    field.append(custom);
+  }
+  questionInputs.push({ id: item.id, options, custom });
+  return field;
+}
+
+function openInteraction() {
+  const target = pendingInteraction;
+  if (!target || target.sessionId !== sessionId || interactionDialog.open || modelPicker.open) return;
+  presentedInteraction = target;
+  questionInputs = [];
+  setInteractionStatus('');
+  const submitButton = node('button', '', target.kind === 'approval' ? '允许一次' : '提交答案');
+  submitButton.type = 'submit';
+  if (target.kind === 'approval') {
+    interactionTitle.textContent = '授权请求';
+    interactionContent.replaceChildren(node('p', '', target.toolName || '工具授权'));
+    if (target.reason) interactionContent.append(node('p', '', target.reason));
+    const reject = node('button', '', '拒绝');
+    reject.type = 'button';
+    reject.addEventListener('click', () => void submitInteraction('rejected'));
+    interactionActions.replaceChildren(reject, submitButton);
+  } else {
+    interactionTitle.textContent = '回答问题';
+    interactionContent.replaceChildren(...target.questions.map(renderQuestion));
+    interactionActions.replaceChildren(submitButton);
+  }
+  interactionDialog.showModal();
+  document.getElementById('interaction-close').focus();
+}
+
+async function submitInteraction(approvalDecision = 'allowed-once') {
+  const target = presentedInteraction;
+  if (!target || target.key !== pendingInteraction?.key || target.sessionId !== sessionId || interactionSending) return;
+  let decision;
+  if (target.kind === 'approval') {
+    decision = { kind: 'approval', value: approvalDecision };
+  } else {
+    const answers = questionInputs.map(({ id, options, custom }) => ({
+      id,
+      selected: options.filter((option) => option.checked).map((option) => option.value),
+      custom: custom?.value.trim() || undefined,
+    }));
+    if (answers.some((answer) => !answer.selected.length && !answer.custom)) {
+      setInteractionStatus('请回答每个问题', true);
+      return;
+    }
+    decision = { kind: 'question', value: { answers } };
+  }
+  interactionSending = true;
+  for (const button of interactionActions.children) button.disabled = true;
+  setInteractionStatus('正在提交…');
+  try {
+    const result = await bridge.decide({ sessionId, key: target.key, decision });
+    if (!result?.ok) throw new Error(result?.message || 'DSH 未确认处理');
+    if (presentedInteraction === target) {
+      if (pendingInteraction?.key === target.key) pendingInteraction = undefined;
+      closeInteraction();
+      updateInteraction();
+      setStatus('已处理');
+    }
+  } catch (error) {
+    if (presentedInteraction === target) {
+      interactionSending = false;
+      setInteractionStatus(error.message || '提交失败，请重试', true);
+      for (const button of interactionActions.children) button.disabled = pendingInteraction?.key !== target.key;
+    }
   }
 }
 
 function inlineText(text, limit) {
-  const line = String(text || '').replace(/\s+/g, ' ').trim();
+  const line = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
   const chars = Array.from(line);
   return chars.length > limit ? chars.slice(0, limit).join('') + '…' : line;
 }
@@ -361,7 +681,7 @@ function displayFrames(frames, stream, subagents) {
   const display = [];
   for (const frame of frames) {
     // 过程 + 对话都展示：用户消息、助手回复是会话上下文，缺了会显得不完整。
-    if (!frame.text && frame.kind !== 'tools') continue;
+    if (!frame.text && !frame.media?.length && frame.kind !== 'tools') continue;
     const previous = display[display.length - 1];
     if (frame.kind === 'tool' && frame.ok !== false) {
       if (previous?.kind === 'tools') previous.tools.push(frame);
@@ -398,14 +718,130 @@ const subagentStatuses = {
   error: '未完成',
 };
 
-function subagentRow(agent) {
-  const row = node('div', 'subagent-row');
+function subagentRow(agent, row) {
+  const key = sessionId + '/subagent/' + agent.id;
+  if (!row) {
+    row = node('details', 'subagent-row');
+    row.dataset.agentId = agent.id;
+    row.open = thoughtExpanded.has(key);
+    row.append(node('summary'), node('div', 'subagent-tools'));
+    const parent = sessionId;
+    const load = async () => {
+      if (row.dataset.history === 'loading' || row.dataset.history === 'ready' || typeof bridge.subagent !== 'function')
+        return;
+      row.dataset.history = 'loading';
+      try {
+        const result = await bridge.subagent(parent, agent.id);
+        row.dataset.history = result?.ok ? 'ready' : 'error';
+      } catch {
+        row.dataset.history = 'error';
+      }
+      const description = row.querySelector('.subagent-history');
+      description.textContent = row.dataset.history === 'error' ? '历史暂不可用，点击重试' : '暂无工具调用';
+      description.disabled = row.dataset.history !== 'error';
+    };
+    const description = node('button', 'subagent-history', '正在读取工具调用…');
+    description.type = 'button';
+    description.disabled = true;
+    description.addEventListener('click', () => void load());
+    row.append(description);
+    row.addEventListener('toggle', () => {
+      if (row.open) {
+        thoughtExpanded.add(key);
+        void load();
+      } else thoughtExpanded.delete(key);
+    });
+    if (row.open) void load();
+  }
   const label = node('span', 'subagent-label', agent.label);
   label.title = agent.label;
   const state = node('span', 'subagent-state', subagentStatuses[agent.status]);
   state.dataset.state = agent.status;
-  row.append(label, state);
+  row.firstElementChild.replaceChildren(label, state);
+  const tools = agent.tools ?? [];
+  const toolsNode = row.children[1];
+  const signature = JSON.stringify(tools);
+  if (toolsNode.dataset.signature !== signature) {
+    toolsNode.dataset.signature = signature;
+    toolsNode.replaceChildren(...tools.flatMap((item) => [toolLine(item, true), ...renderFrameMedia(item, agent.id)]));
+  }
+  row.querySelector('.subagent-history').hidden = tools.length > 0;
   return row;
+}
+
+function imageElement(name, load) {
+  const button = node('button', 'media-image');
+  button.type = 'button';
+  button.setAttribute('aria-label', '查看图片 ' + name);
+  const image = node('img', 'message-img');
+  image.alt = name;
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  const fail = () => {
+    button.removeAttribute('aria-label');
+    button.replaceChildren(node('span', 'media-file', name + ' · 图片暂不可用'));
+    button.disabled = true;
+  };
+  image.addEventListener('error', fail, { once: true });
+  button.append(image);
+  void Promise.resolve()
+    .then(load)
+    .then((src) => {
+      if (src) image.src = src;
+      else fail();
+    })
+    .catch(fail);
+  button.addEventListener('click', () => {
+    if (!image.naturalWidth) return;
+    let preview = document.getElementById('image-preview');
+    if (!preview) {
+      preview = node('dialog');
+      preview.id = 'image-preview';
+      preview.setAttribute('aria-label', '图片预览');
+      document.body.append(preview);
+    }
+    const original = node('img');
+    original.src = image.src;
+    original.alt = name;
+    const close = node('button', '', '关闭图片');
+    close.type = 'button';
+    close.addEventListener('click', () => preview.close());
+    preview.replaceChildren(close, original);
+    preview.showModal();
+  });
+  return button;
+}
+
+async function readImage(query) {
+  const result = await bridge.image(query);
+  if (!result?.ok || !/^image\/(png|jpeg|gif|webp)$/.test(result.mediaType) || typeof result.data !== 'string')
+    return undefined;
+  return 'data:' + result.mediaType + ';base64,' + result.data;
+}
+
+function renderFrameMedia(frame, child) {
+  if (!frame.media?.length) return [];
+  const list = node('div', 'frame-media');
+  const session = sessionId;
+  for (const media of frame.media) {
+    list.append(
+      media.mediaType
+        ? imageElement(media.name, () => readImage({ session, id: media.id, ...(child ? { child } : {}) }))
+        : node('span', 'media-file', media.name),
+    );
+  }
+  return [list];
+}
+
+function markdownImage(parent, source, alt) {
+  const name = alt || '图片';
+  const session = sessionId;
+  const getSource = () => {
+    if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(source) || /^https:\/\//i.test(source))
+      return source;
+    return readImage({ session, source });
+  };
+  parent.append(imageElement(name, getSource));
 }
 
 function updateFrame(entry, frame) {
@@ -416,26 +852,37 @@ function updateFrame(entry, frame) {
     const running = frame.subagents.filter((agent) => agent.status === 'running').length;
     const summary = node('summary', '', frame.subagents.length + ' 个子代理');
     if (running) summary.append(node('span', 'subagent-count', ' · ' + running + ' 个运行中'));
-    entry.replaceChildren(summary, ...frame.subagents.map(subagentRow));
+    const rows = new Map(Array.from(entry.children, (row) => [row.dataset.agentId, row]));
+    if (entry.firstElementChild) entry.firstElementChild.replaceChildren(...summary.childNodes);
+    else entry.append(summary);
+    const ids = new Set(frame.subagents.map((agent) => agent.id));
+    for (const [id, row] of rows) if (id && !ids.has(id)) row.remove();
+    let before = entry.firstElementChild.nextElementSibling;
+    for (const agent of frame.subagents) {
+      const row = subagentRow(agent, rows.get(agent.id));
+      if (row !== before) entry.insertBefore(row, before);
+      before = row.nextElementSibling;
+    }
   } else if (frame.kind === 'tools') {
     entry.replaceChildren(
       node('summary', '', frame.tools.length + ' 项工具调用'),
-      ...frame.tools.map((item) => toolLine(item, true)),
+      ...frame.tools.flatMap((item) => [toolLine(item, true), ...renderFrameMedia(item)]),
     );
   } else if (frame.kind === 'tool') {
-    entry.replaceChildren(toolLine(frame, true));
+    entry.replaceChildren(toolLine(frame, true), ...renderFrameMedia(frame));
   } else if (frame.kind === 'reasoning') {
     entry.replaceChildren(node('summary', '', '思考 · ' + inlineText(frame.text, 56)), node('p', '', frame.text));
   } else if (frame.kind === 'assistant') {
     const content = node('div', 'markdown');
-    renderCardMarkdown(content, frame.text);
-    entry.replaceChildren(node('span', 'frame-label', 'DeepSeek'), content);
+    renderCardMarkdown(content, frame.text, markdownImage);
+    entry.replaceChildren(node('span', 'frame-label', 'DeepSeek'), content, ...renderFrameMedia(frame));
   } else if (frame.kind === 'question') {
     entry.classList.add('question');
     entry.replaceChildren(node('span', 'frame-label', '问'), node('p', '', frame.text));
   } else {
     const text = node('p', '', frame.text);
-    if (frame.kind === 'user') entry.replaceChildren(node('span', 'frame-label', '你'), text);
+    if (frame.kind === 'user')
+      entry.replaceChildren(node('span', 'frame-label', '你'), text, ...renderFrameMedia(frame));
     else entry.replaceChildren(text);
   }
 }
@@ -508,44 +955,12 @@ function applySnapshot(snapshot) {
   updateComposer();
 }
 
-function saveDismissedTabs() {
-  try {
-    localStorage.setItem('dsh-card-dismissed-tabs', JSON.stringify([...dismissedTabs].slice(-250)));
-  } catch {
-    // The in-memory choices remain available.
-  }
-}
-
-function dismissTab(id) {
-  const index = sessions.findIndex((item) => item.id === id);
-  if (index < 0) return;
-  dismissedTabs.add(id);
-  saveDismissedTabs();
-  manualSelection = true;
-  sessions = sessions.filter((item) => item.id !== id);
-  renderSessions();
-  if (sessionId === id) {
-    const following = sessions[Math.min(index, sessions.length - 1)];
-    // Closing a tab should not redirect an unsent message to a different session.
-    selectSession('');
-    if (following) {
-      Array.from(sessionsNode?.querySelectorAll('[data-session]') ?? [])
-        .find((tab) => tab.dataset.session === following.id)
-        ?.focus({ preventScroll: true });
-    }
-  }
-}
-
 async function refreshSessions(epoch) {
   try {
     const result = await bridge.sessions(manualSelection && sessionId ? sessionId : undefined);
     if (epoch !== requestEpoch) return;
     connected = Boolean(result.connected);
-    const desktopChanged = lastDesktopSession !== result.currentSessionId;
-    lastDesktopSession = result.currentSessionId;
-    if (desktopChanged && result.currentSessionId && dismissedTabs.delete(result.currentSessionId)) saveDismissedTabs();
-    const available = result.sessions ?? [];
-    const next = available.filter((item) => !dismissedTabs.has(item.id));
+    const next = result.sessions ?? [];
     const desktopId = next.some((item) => item.id === result.currentSessionId) ? result.currentSessionId : '';
     if (JSON.stringify(next) !== JSON.stringify(sessions)) {
       sessions = next;
@@ -585,9 +1000,9 @@ async function watchSession(epoch, id, readHistory) {
     applySnapshot(next);
     if (readHistory) {
       transcript.scrollTop = transcript.scrollHeight;
-      if (pendingFailureReview?.sessionId === id) {
-        seenFailures.add(pendingFailureReview.key);
-        pendingFailureReview = undefined;
+      if (pendingOutcomeReview?.sessionId === id) {
+        void acknowledgeOutcome(pendingOutcomeReview);
+        pendingOutcomeReview = undefined;
       }
     }
     if (visible) pollTimer = setTimeout(() => void watchSession(epoch, id, false), 60);
@@ -622,14 +1037,50 @@ function progressTasks(now) {
   const last = currentProgress?.task;
   const tasks = currentProgress?.tasks ?? (last && !last.finishedAt ? [last] : []);
   const recent = (currentProgress?.recent ?? (last?.finishedAt ? [last] : [])).filter(
-    (task) => now - task.finishedAt < 18_000 && (task.phase !== 'error' || !seenFailures.has(taskKey(task))),
+    (task) => now - task.finishedAt < 18_000 && (task.phase !== 'error' || !seenOutcomes.has(taskKey(task))),
   );
-  const failures = (currentProgress?.failures ?? []).filter((task) => !seenFailures.has(taskKey(task)));
+  const unread = (currentProgress?.unread ?? currentProgress?.failures ?? []).filter(
+    (task) => !seenOutcomes.has(taskKey(task)),
+  );
   const live = tasks.find((task) => task.sessionId === pinnedProgressSession);
   const preferred = tasks.find((task) => task.sessionId === currentProgress?.preferredSessionId);
-  const task = live ?? preferred ?? tasks[0] ?? recent[0] ?? null;
+  const task = live ?? preferred ?? tasks[0] ?? recent[0] ?? unread[0] ?? null;
   pinnedProgressSession = task && !task.finishedAt ? task.sessionId : undefined;
-  return { task, tasks, recent, failures };
+  return { task, tasks, recent, unread };
+}
+
+function hasUnreadOutcome(task) {
+  const unread = currentProgress?.unread ?? currentProgress?.failures ?? [];
+  return Boolean(
+    task?.outcomeId && !seenOutcomes.has(taskKey(task)) && unread.some((item) => item.outcomeId === task.outcomeId),
+  );
+}
+
+async function acknowledgeOutcome(task) {
+  if (!task?.outcomeId) return;
+  const key = taskKey(task);
+  if (seenOutcomes.has(key)) return;
+  seenOutcomes.add(key);
+  if (visible && !expanded) renderProgress();
+  try {
+    const result = await bridge.readOutcome({ sessionId: task.sessionId, outcomeId: task.outcomeId });
+    if (result?.ok) return;
+  } catch {
+    // An unconfirmed acknowledgement lets the badge return for retry.
+  }
+  seenOutcomes.delete(key);
+  if (visible && !expanded) renderProgress();
+}
+
+function taskQuestionCount(task) {
+  if (Number.isSafeInteger(task?.waitingQuestions)) return task.waitingQuestions;
+  return task?.phase === 'waiting' && !taskApprovals(task).length ? 1 : 0;
+}
+
+function reviewProgressTask(task) {
+  if (!task || disconnectedAt || changingMode || listChanging) return;
+  interactionAutoOpen = task.sessionId;
+  void changeMode(true, task);
 }
 
 function renderProgressList(tasks) {
@@ -640,6 +1091,8 @@ function renderProgressList(tasks) {
       taskKey(task),
       task.lastUser,
       task.phase,
+      taskQuestionCount(task),
+      hasUnreadOutcome(task),
       taskApprovals(task).map(({ id, label }) => [id, label]),
     ]),
   ]);
@@ -664,17 +1117,29 @@ function renderProgressList(tasks) {
       open.append(title, phase);
       open.addEventListener('click', () => void changeMode(true, task));
       taskLine.append(open);
-      if (task.phase === 'error' && task.finishedAt) {
+      if (hasUnreadOutcome(task)) {
         const clear = node('button', 'progress-row-clear', '清除提醒');
         clear.type = 'button';
-        clear.setAttribute('aria-label', '清除失败提醒 ' + title.textContent);
+        clear.setAttribute('aria-label', '清除结果提醒 ' + title.textContent);
         clear.addEventListener('click', () => {
-          seenFailures.add(taskKey(task));
-          renderProgress();
+          void acknowledgeOutcome(task);
         });
         taskLine.append(clear);
       }
       row.append(taskLine);
+      const questions = taskQuestionCount(task);
+      if (questions > 0) {
+        const questionLine = node('div', 'progress-list-approval');
+        const text = node('span', 'progress-row-title', questions + ' 个问题待回答');
+        const review = node('button', 'progress-row-review', '回答问题');
+        review.type = 'button';
+        review.disabled = Boolean(disconnectedAt);
+        review.dataset.progressRow = taskKey(task) + ':question';
+        review.setAttribute('aria-label', '回答问题 · ' + title.textContent);
+        review.addEventListener('click', () => reviewProgressTask(task));
+        questionLine.append(text, review);
+        row.append(questionLine);
+      }
       for (const request of taskApprovals(task)) {
         const approvalLine = node('div', 'progress-list-approval');
         const label = node('span', 'progress-row-title', request.label || '需要授权');
@@ -699,7 +1164,7 @@ function renderProgressList(tasks) {
 
 function renderProgress() {
   const now = Date.now();
-  const { task, tasks, recent, failures } = progressTasks(now);
+  const { task, tasks, recent, unread } = progressTasks(now);
   displayedProgressTask = task;
   progressCard.dataset.phase = disconnectedAt ? 'offline' : task?.phase || 'idle';
   const phaseText = disconnectedAt ? '正在重连' : task ? taskPhase(task) : progressConnected ? '空闲' : '正在连接';
@@ -708,7 +1173,8 @@ function renderProgress() {
     ? elapsedText((task.finishedAt || disconnectedAt || now) - task.startedAt)
     : '';
   const primaryApprovals = taskApprovals(task);
-  progressReview.hidden = primaryApprovals.length !== 1 || Boolean(disconnectedAt);
+  progressReview.hidden = task?.phase !== 'waiting' || primaryApprovals.length > 1 || Boolean(disconnectedAt);
+  progressReview.textContent = primaryApprovals.length ? '处理授权' : '回答问题';
   progressTitle.textContent = task ? sessionTitle({ id: task.sessionId, lastUser: task.lastUser }) : '';
   progressTitle.title = progressTitle.textContent;
   const activeIds = new Set(tasks.map((item) => item.sessionId));
@@ -719,18 +1185,30 @@ function renderProgress() {
   const waiting = tasks.filter((item) => taskApprovals(item).length);
   const approvalCount = waiting.reduce((count, item) => count + taskApprovals(item).length, 0);
   const hiddenApprovals = waiting.filter((item) => item.sessionId !== task?.sessionId || primaryApprovals.length !== 1);
+  const hiddenQuestions = tasks.filter(
+    (item) => taskQuestionCount(item) && (item.sessionId !== task?.sessionId || primaryApprovals.length),
+  );
+  const questionCount = hiddenQuestions.reduce((count, item) => count + taskQuestionCount(item), 0);
+  const finishedCount = unread.filter((item) => item.phase === 'done').length;
+  const failureCount = unread.filter((item) => item.phase === 'error').length;
   const cautions = [
+    questionCount ? questionCount + ' 个待回答' : '',
     hiddenApprovals.length ? approvalCount + ' 条待授权' : '',
-    failures.length ? failures.length + ' 失败' : '',
+    failureCount ? failureCount + ' 失败' : '',
+    finishedCount ? finishedCount + ' 完成未读' : '',
   ].filter(Boolean);
   progressOther.hidden = others.length === 0;
   progressOther.textContent = others.length ? '另 ' + others.length + ' 项' : '';
   progressAlerts.hidden = cautions.length === 0;
   progressAlerts.textContent = cautions.join(' · ');
+  progressAlerts.title = progressAlerts.textContent;
   progressTask.hidden = !task && progressOther.hidden && progressAlerts.hidden;
   renderProgressList([
     ...new Map(
-      [...failures, ...hiddenApprovals, ...others, ...(task ? [task] : [])].map((item) => [taskKey(item), item]),
+      [...hiddenQuestions, ...hiddenApprovals, ...unread, ...others, ...(task ? [task] : [])].map((item) => [
+        taskKey(item),
+        item,
+      ]),
     ).values(),
   ]);
   let detail = progressConnected ? '等待新任务' : '连接 DeepSeek Harness';
@@ -738,6 +1216,7 @@ function renderProgress() {
     const agents = task.activeAgents ? task.activeAgents + ' 个子代理运行中' : '';
     if (primaryApprovals.length > 1) detail = primaryApprovals.length + ' 条待授权，点开查看';
     else if (primaryApprovals.length) detail = primaryApprovals[0].label || '需要你确认后继续';
+    else if (task.phase === 'waiting') detail = '等待你回答';
     else if (task.phase === 'thinking') detail = agents || '正在分析任务';
     else if (task.phase === 'replying') detail = '正在生成回复';
     else if (task.phase === 'working')
@@ -760,8 +1239,10 @@ async function watchProgress(epoch) {
     if (epoch !== requestEpoch) return;
     if (!Number.isFinite(snapshot?.revision)) throw new Error('invalid progress response');
     currentProgress = snapshot;
-    const failureKeys = new Set((snapshot.failures || []).map(taskKey));
-    for (const key of seenFailures) if (!failureKeys.has(key)) seenFailures.delete(key);
+    const visibleKeys = new Set(
+      [...(snapshot.unread ?? snapshot.failures ?? []), ...(snapshot.recent ?? [])].map(taskKey),
+    );
+    for (const key of seenOutcomes) if (!visibleKeys.has(key)) seenOutcomes.delete(key);
     progressConnected = true;
     disconnectedAt = 0;
     progressActionError = undefined;
@@ -787,8 +1268,11 @@ function applyListState(open) {
 async function toggleProgressList(open) {
   if (listChanging || expanded || typeof bridge.setProgressList !== 'function') return;
   listChanging = true;
+  const cycle = minimizeCycle;
   try {
-    applyListState(await bridge.setProgressList(open));
+    const actual = await bridge.setProgressList(open);
+    if (cycle !== minimizeCycle) return;
+    applyListState(actual);
     renderProgress();
     if (listOpen) document.getElementById('progress-list-close').focus({ preventScroll: true });
   } catch {
@@ -813,19 +1297,23 @@ async function openProgressApproval(task, request) {
 async function changeMode(next, task = displayedProgressTask) {
   if (changingMode || listChanging || !compactSupported || expanded === next) return;
   changingMode = true;
+  const cycle = minimizeCycle;
   try {
-    expanded = await bridge.setExpanded(next);
+    const actual = await bridge.setExpanded(next);
+    if (cycle !== minimizeCycle) return;
+    expanded = actual;
     document.body.dataset.mode = expanded ? 'expanded' : 'compact';
-    if (!expanded) closeModelPicker();
-    pendingFailureReview = undefined;
+    if (!expanded) {
+      closeModelPicker();
+      closeInteraction();
+      interactionAutoOpen = undefined;
+    }
+    pendingOutcomeReview = undefined;
     if (expanded) {
       applyListState(false);
       const taskId = task?.sessionId || '';
       manualSelection = Boolean(taskId);
-      if (task?.phase === 'error' && task.finishedAt) {
-        pendingFailureReview = { sessionId: taskId, key: taskKey(task) };
-      }
-      if (taskId && dismissedTabs.delete(taskId)) saveDismissedTabs();
+      if (hasUnreadOutcome(task)) pendingOutcomeReview = task;
       if (taskId !== sessionId) {
         selectSession(taskId);
         return;
@@ -846,6 +1334,7 @@ async function changeMode(next, task = displayedProgressTask) {
 function restart() {
   requestEpoch += 1;
   clearTimeout(refreshTimer);
+  clearTimeout(interactionTimer);
   clearTimeout(pollTimer);
   clearInterval(progressClock);
   if (!visible) return;
@@ -858,17 +1347,23 @@ function restart() {
     return;
   }
   void refreshSessions(epoch);
-  if (sessionId) void watchSession(epoch, sessionId, revision < 0 || pendingFailureReview?.sessionId === sessionId);
+  if (sessionId) {
+    void watchSession(epoch, sessionId, revision < 0 || pendingOutcomeReview?.sessionId === sessionId);
+    void watchInteraction(epoch);
+  }
 }
 
 function selectSession(id) {
   if (id === sessionId) return;
   closeModelPicker();
+  closeInteraction();
+  pendingInteraction = undefined;
+  interactionOpen.hidden = true;
   modelReadSerial += 1;
   modelReading = '';
   selectedModel = undefined;
   lastUsedModel = undefined;
-  if (pendingFailureReview?.sessionId !== id) pendingFailureReview = undefined;
+  if (pendingOutcomeReview?.sessionId !== id) pendingOutcomeReview = undefined;
   sessionId = id;
   revision = -1;
   phase = 'idle';
@@ -878,11 +1373,17 @@ function selectSession(id) {
   showEmpty(id ? '正在读取会话…' : '请选择一条会话继续。');
   updateComposer();
   renderSessions();
-  sessionsNode?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  sessionsNode.querySelector('[aria-current="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   restart();
 }
 
 function acceptSubmission(id, state, requestId, original) {
+  const sent = new Set(state.retry?.receipts);
+  if (sent.size)
+    stagedFiles.set(
+      id,
+      (stagedFiles.get(id) ?? []).filter((file) => !sent.has(file.receiptId)),
+    );
   state.retry = undefined;
   const outcome = state.observed.get(requestId);
   if (!outcome || outcome === 'queued') state.queued.add(requestId);
@@ -896,20 +1397,27 @@ function acceptSubmission(id, state, requestId, original) {
 async function submit(event) {
   event.preventDefault();
   const text = draft.value.trim();
-  if (!text || !sessionId || modelSwitchSession === sessionId || !sessions.some((item) => item.id === sessionId))
+  const receipts = (stagedFiles.get(sessionId) ?? []).map((file) => file.receiptId);
+  if (
+    (!text && !receipts.length) ||
+    !sessionId ||
+    modelSwitchSession === sessionId ||
+    !sessions.some((item) => item.id === sessionId)
+  )
     return;
   const id = sessionId;
   const state = submission(id);
-  if (state.sending) return;
+  if (state.sending || state.picking) return;
   const original = draft.value;
   saveDraft(id, original);
-  const requestId = state.retry?.text === text ? state.retry.requestId : crypto.randomUUID();
-  state.retry = { text, requestId };
+  const same = state.retry?.text === text && JSON.stringify(state.retry.receipts) === JSON.stringify(receipts);
+  const requestId = same ? state.retry.requestId : crypto.randomUUID();
+  state.retry = { text, requestId, receipts };
   state.error = undefined;
   state.sending = true;
   updateComposer();
   try {
-    const result = await bridge.send({ sessionId: id, text, requestId });
+    const result = await bridge.send({ sessionId: id, text, requestId, receipts });
     if (result.ok || ['started', 'queued'].includes(state.observed.get(requestId)))
       acceptSubmission(id, state, requestId, original);
     else state.error = result.message || '发送失败';
@@ -932,56 +1440,78 @@ function openHost(approvalId) {
     .catch(() => setStatus('无法唤起 DSH 主窗口', true));
 }
 
-function visibility(next) {
-  if (visible === next) return;
+function visibility(state) {
+  const nativeState = state && typeof state === 'object' ? state : undefined;
+  const next = nativeState ? nativeState.visible : state;
+  const newMinimization = next && nativeState && shownMinimizeCycle !== nativeState.minimizeCycle;
+  const layoutChanged = next && nativeState && (expanded !== nativeState.expanded || listOpen !== nativeState.listOpen);
+  if (visible === next && !newMinimization && !layoutChanged) return;
   visible = next;
+  if (nativeState) minimizeCycle = nativeState.minimizeCycle;
   if (!visible) {
-    pendingFailureReview = undefined;
+    pendingOutcomeReview = undefined;
+    interactionAutoOpen = undefined;
     closeModelPicker();
-  }
-  if (visible) {
-    if (compactSupported) {
-      expanded = false;
-      document.body.dataset.mode = 'compact';
+    closeInteraction();
+    document.getElementById('image-preview')?.close();
+  } else if (compactSupported && nativeState) {
+    shownMinimizeCycle = nativeState.minimizeCycle;
+    expanded = nativeState.expanded;
+    document.body.dataset.mode = expanded ? 'expanded' : 'compact';
+    applyListState(!expanded && nativeState.listOpen);
+    if (newMinimization) {
       currentProgress = null;
       pinnedProgressSession = undefined;
       displayedProgressTask = null;
       progressConnected = false;
       disconnectedAt = 0;
       progressActionError = undefined;
-      applyListState(false);
-    }
-    manualSelection = false;
-    lastDesktopSession = undefined;
-    if (sessionId) {
-      selectSession('');
-      return;
+      manualSelection = false;
+      if (sessionId) {
+        selectSession('');
+        return;
+      }
     }
   }
   restart();
 }
 
-sessionsNode?.addEventListener('click', (event) => {
-  const close = event.target.closest('[data-dismiss-session]');
-  if (close) {
-    dismissTab(close.dataset.dismissSession);
+sessionsNode.addEventListener('click', (event) => {
+  const archive = event.target.closest('[data-archive-session]');
+  if (archive) {
+    void archiveSession(archive.dataset.archiveSession);
     return;
   }
-  const target = event.target.closest('[data-session]');
-  if (!target) return;
+  const tab = event.target.closest('[data-session]');
+  if (!tab) return;
   manualSelection = true;
-  selectSession(target.dataset.session);
+  selectSession(tab.dataset.session);
+  tab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 });
-sessionsNode?.addEventListener(
+sessionsNode.addEventListener(
   'wheel',
   (event) => {
-    if (!event.deltaX && sessionsNode && sessionsNode.scrollWidth > sessionsNode.clientWidth) {
+    if (!event.deltaX && sessionsNode.scrollWidth > sessionsNode.clientWidth) {
       event.preventDefault();
       sessionsNode.scrollLeft += event.deltaY;
     }
   },
   { passive: false },
 );
+stopTurn.addEventListener('click', () => void requestStopTurn());
+interactionOpen.addEventListener('click', openInteraction);
+document.getElementById('interaction-close').addEventListener('click', closeInteraction);
+interactionDialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  closeInteraction();
+});
+interactionForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void submitInteraction();
+});
+newSessionButton.disabled = typeof bridge.newSession !== 'function';
+newSessionButton.addEventListener('click', () => void startNewSession());
+pickFilesButton.addEventListener('click', () => void pickAttachments());
 document.getElementById('composer').addEventListener('submit', submit);
 modelTrigger.addEventListener('click', () => void openModelPicker());
 document.getElementById('model-close').addEventListener('click', closeModelPicker);
@@ -989,7 +1519,8 @@ modelPicker.addEventListener('cancel', (event) => {
   event.preventDefault();
   closeModelPicker();
 });
-modelOptions.addEventListener('change', updateModelPickerControls);
+modelOptions.addEventListener('change', renderModelEfforts);
+modelEffort.addEventListener('change', updateModelPickerControls);
 modelOptions.addEventListener('dblclick', () => void applyModelChoice());
 modelOptions.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
@@ -1015,10 +1546,7 @@ document.getElementById('open').addEventListener('click', () => openHost());
 document.getElementById('expand').addEventListener('click', () => void changeMode(true));
 document.getElementById('collapse').addEventListener('click', () => void changeMode(false));
 document.getElementById('compact-close').addEventListener('click', () => void bridge.dismiss());
-progressReview.addEventListener('click', () => {
-  const requests = taskApprovals(displayedProgressTask);
-  if (requests.length === 1) void openProgressApproval(displayedProgressTask, requests[0]);
-});
+progressReview.addEventListener('click', () => reviewProgressTask(displayedProgressTask));
 progressOther.addEventListener('click', () => void toggleProgressList(!listOpen));
 progressAlerts.addEventListener('click', () => void toggleProgressList(!listOpen));
 document.getElementById('progress-list-close').addEventListener('click', () => void toggleProgressList(false));
@@ -1037,7 +1565,16 @@ let dragActive = false;
 // 透明无框窗在 Windows 上没有系统级缩放边框，这里自己做边缘拖拽缩放。
 let resizeEdge = '';
 const RESIZE_EDGE = 7;
-const RESIZE_CURSORS = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' };
+const RESIZE_CURSORS = {
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+};
 function edgeAtViewport(x, y) {
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -1086,7 +1623,7 @@ document.addEventListener(
 document.addEventListener('pointerdown', () => refreshInteractive(), true);
 // 自定义拖动：不依赖 -webkit-app-region（它在透明置顶窗 + 忽略鼠标的组合下会失效）。
 // 用屏幕坐标发给主进程移动窗口，pointermove 捕获阶段持续跟随。
-const DRAG_INTERACTIVE = 'button, a, input, textarea, select, [role="button"], [data-session], [data-dismiss-session]';
+const DRAG_INTERACTIVE = 'button, a, input, textarea, select, [role="button"]';
 function dragZone(target) {
   if (!target || !target.closest) return false;
   if (target.closest(DRAG_INTERACTIVE)) return false;
@@ -1105,7 +1642,9 @@ document.addEventListener(
     }
     if (edge) {
       resizeEdge = edge;
-      try { document.documentElement.setPointerCapture(event.pointerId); } catch (e) {}
+      try {
+        document.documentElement.setPointerCapture(event.pointerId);
+      } catch (e) {}
       interactiveOn = true;
       if (typeof bridge.setInteractive === 'function') bridge.setInteractive(true);
       if (typeof bridge.cardResizeStart === 'function') bridge.cardResizeStart(edge, event.screenX, event.screenY);
@@ -1114,19 +1653,21 @@ document.addEventListener(
     }
     if (!dragZone(event.target)) return;
     dragActive = true;
-    try { document.documentElement.setPointerCapture(event.pointerId); } catch (e) {}
+    try {
+      document.documentElement.setPointerCapture(event.pointerId);
+    } catch (e) {}
     interactiveOn = true;
     if (typeof bridge.setInteractive === 'function') bridge.setInteractive(true);
-    if (typeof bridge.cardDragStart === 'function') bridge.cardDragStart(event.screenX, event.screenY);
+    if (typeof bridge.cardDragStart === 'function') bridge.cardDragStart(event.clientX, event.clientY);
     event.preventDefault();
   },
   true,
 );
 window.addEventListener(
   'pointermove',
-  (event) => {
+  () => {
     if (!dragActive) return;
-    if (typeof bridge.cardDragMove === 'function') bridge.cardDragMove(event.screenX, event.screenY);
+    if (typeof bridge.cardDragMove === 'function') bridge.cardDragMove();
   },
   true,
 );
@@ -1138,7 +1679,9 @@ function stopDrag() {
 window.addEventListener(
   'pointerup',
   (event) => {
-    try { document.documentElement.releasePointerCapture(event.pointerId); } catch (e) {}
+    try {
+      document.documentElement.releasePointerCapture(event.pointerId);
+    } catch (e) {}
     stopResize();
     stopDrag();
   },
@@ -1147,7 +1690,14 @@ window.addEventListener(
 // 窗口在指针下被 setBounds 改尺寸时 Chromium 可能发 pointercancel；这里不中断，
 // 只等 pointerup（已做 pointer capture），否则缩放/拖动只能走几像素。
 window.addEventListener('pointercancel', () => {}, true);
-window.addEventListener('blur', () => { stopResize(); stopDrag(); }, true);
+window.addEventListener(
+  'blur',
+  () => {
+    stopResize();
+    stopDrag();
+  },
+  true,
+);
 document.addEventListener(
   'pointerleave',
   () => {

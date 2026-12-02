@@ -1,5 +1,6 @@
 import { createCardDesktop } from './card-desktop.ts';
 import { createCardFeed } from './card-feed.ts';
+import { createCardShortcut } from './card-shortcut.ts';
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
 import {
   HelperProcess,
@@ -21,7 +22,11 @@ export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'a
 export function apply(ctx: HostContext): void {
   if (process.platform !== 'win32') return;
   const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-session-overlay', 'card.log'), base: ctx.logger });
-  const cardFeed = createCardFeed({ ctx, log });
+  const cardFeed = createCardFeed({
+    ctx,
+    log,
+    outcomePath: join(dshHomeDir(), 'dsh-session-overlay', 'unread-results.json'),
+  });
   const controller = ctx.sessionController;
   const models: CardModels = {
     controller,
@@ -29,7 +34,13 @@ export function apply(ctx: HostContext): void {
     liveSelection: (id) => ctx.agents.get(id)?.model.current(),
   };
   const workspace = ctx.workspaceRegistry;
+  const media = {
+    fileUploads: ctx.get('fileUploads'),
+    fs: ctx.get('fs'),
+    maxImageBytes: ctx.get('attachments')?.imageLimits?.maxImageBytes,
+  };
   const desktop = createCardDesktop(ctx, log);
+  const cardShortcut = createCardShortcut(ctx);
   let helper: HelperProcess | undefined;
   let disposed = false;
 
@@ -44,9 +55,13 @@ export function apply(ctx: HostContext): void {
           env: { DSH_CARD_DESKTOP_PID: String(process.ppid) },
           bridgeHandler: async (request) => {
             const url = new URL(request.url ?? '/', 'http://localhost');
+            if (url.pathname === ROUTE_SEGMENT + '/card-shortcut-sync' && request.method === 'POST') {
+              const obj = await cardShortcut.sync(request.body);
+              return toBridgeResponse(request.id, { kind: 'json', status: 200, obj });
+            }
             if (url.pathname.startsWith(ROUTE_SEGMENT + '/')) {
               const result = await handleCardRoutes(
-                { cardFeed, controller, desktop, workspace, models },
+                { cardFeed, controller, desktop, workspace, models, media },
                 {
                   rest: url.pathname.slice(ROUTE_SEGMENT.length + 1),
                   url,

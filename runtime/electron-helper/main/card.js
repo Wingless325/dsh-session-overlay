@@ -30,7 +30,9 @@ function createCardWindows() {
   let win;
   let ready = false;
   let minimized = false;
-  let dismissed = false;
+  let minimizeCycle = 0;
+  let lastVisibility;
+  let visibilityOverride;
   let saveTimer;
   let expanded = false;
   let listOpen = false;
@@ -41,10 +43,10 @@ function createCardWindows() {
   let expandedSize = { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
   let savedState;
   let applyingBounds = false;
+  let managedBounds;
   let interactive = false;
   let dragging;
   let fullscreen = false;
-  let suppressHideUntil = 0;
 
   function readLayout() {
     try {
@@ -57,17 +59,17 @@ function createCardWindows() {
         bounds.width > 0 &&
         bounds.height > 0;
       const hasSize = (size) =>
-        Number.isSafeInteger(size?.width) &&
-        Number.isSafeInteger(size?.height) &&
-        size.width > 0 &&
-        size.height > 0;
+        Number.isSafeInteger(size?.width) && Number.isSafeInteger(size?.height) && size.width > 0 && size.height > 0;
       if (hasPosition(layout?.compact)) compactPosition = layout.compact;
-      if (hasBounds(layout?.expanded)) expandedBounds = layout.expanded;
+      if (hasBounds(layout?.expanded)) {
+        expandedBounds = layout.expanded;
+        expandedSize = { width: expandedBounds.width, height: expandedBounds.height };
+      }
+      if (hasSize(layout?.compact)) compactSize = { width: layout.compact.width, height: layout.compact.height };
       if (hasSize(layout?.sizes?.compact)) compactSize = { ...layout.sizes.compact };
       if (hasSize(layout?.sizes?.expanded)) expandedSize = { ...layout.sizes.expanded };
       // 旧版只记一份尺寸：把它归给展开形态，进度条形态回到默认尺寸。
-      if (!layout?.sizes && hasSize(layout?.lastSize)) expandedSize = { ...layout.lastSize };
-      if (hasSize(layout?.compact)) compactSize = { width: layout.compact.width, height: layout.compact.height };
+      if (!expandedBounds && !layout?.sizes && hasSize(layout?.lastSize)) expandedSize = { ...layout.lastSize };
       if (!compactPosition && hasBounds(layout)) {
         // The previous format stored a virtual full window with the same bottom and right edges.
         compactPosition = { x: layout.x + layout.width - COMPACT_WIDTH, y: layout.y + layout.height - COMPACT_HEIGHT };
@@ -77,29 +79,46 @@ function createCardWindows() {
           width: layout.width,
           height: layout.height < MIN_HEIGHT ? DEFAULT_HEIGHT : layout.height,
         };
+        expandedSize = { width: expandedBounds.width, height: expandedBounds.height };
       }
     } catch {
       // Missing or invalid settings use the default monitor location.
     }
   }
 
-  function adoptActualSize() {
-    if (!win || win.isDestroyed()) return;
-    const bounds = win.getBounds();
-    if (expanded) expandedSize = { width: bounds.width, height: bounds.height };
-    else if (!listOpen) compactSize = { width: bounds.width, height: bounds.height };
+  function isManaged(bounds) {
+    return managedBounds && Object.keys(bounds).every((key) => bounds[key] === managedBounds[key]);
   }
 
-  function saveBounds() {
+  function applyBounds(
+    bounds,
+    minWidth,
+    minHeight,
+    updateLimits = false,
+    area = screen.getDisplayMatching(bounds).workArea,
+  ) {
+    applyingBounds = true;
+    try {
+      if (updateLimits) win.setMinimumSize(Math.min(minWidth, area.width), Math.min(minHeight, area.height));
+      win.setBounds(clampToWorkArea(bounds, area, minWidth, minHeight));
+      managedBounds = win.getBounds();
+    } finally {
+      applyingBounds = false;
+    }
+  }
+
+  function saveBounds(userChanged = false, positionOnly = false) {
     clearTimeout(saveTimer);
-    if (applyingBounds || !win || win.isDestroyed()) return;
+    if (applyingBounds || dragging || !win || win.isDestroyed() || listOpen) return;
     const bounds = win.getBounds();
-    if (expanded) {
-      expandedBounds = bounds;
-      expandedSize = { width: bounds.width, height: bounds.height };
-    } else if (!listOpen) {
-      compactPosition = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
-      compactSize = { width: bounds.width, height: bounds.height };
+    if (userChanged || !isManaged(bounds) || !(expanded ? expandedBounds : compactPosition)) {
+      if (expanded) {
+        expandedBounds = bounds;
+        if (!positionOnly) expandedSize = { width: bounds.width, height: bounds.height };
+      } else {
+        compactPosition = bounds;
+        if (!positionOnly) compactSize = { width: bounds.width, height: bounds.height };
+      }
     }
     const layout = JSON.stringify({
       compact: compactPosition,
@@ -116,7 +135,7 @@ function createCardWindows() {
   }
 
   function keepInWorkArea() {
-    if (applyingBounds || !win || win.isDestroyed()) return;
+    if (applyingBounds || dragging || !win || win.isDestroyed()) return;
     const bounds = win.getBounds();
     const area = screen.getDisplayMatching(bounds).workArea;
     const next = clampToWorkArea(
@@ -125,79 +144,88 @@ function createCardWindows() {
       expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
       expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
     );
-    if (Object.keys(next).some((key) => next[key] !== bounds[key])) win.setBounds(next);
+    if (Object.keys(next).some((key) => next[key] !== bounds[key])) {
+      applyBounds(next, expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT);
+    }
+  }
+
+  function finishGestures() {
+    endDrag();
+    endResize();
   }
 
   function setProgressList(open) {
     if (!win || win.isDestroyed() || expanded || listOpen === open) return listOpen;
+    finishGestures();
     if (!listOpen) saveBounds();
+    listOpen = open;
     const desired = {
       ...compactPosition,
       width: compactSize.width,
-      height: listOpen ? TASK_LIST_HEIGHT : compactSize.height,
+      height: open ? Math.max(TASK_LIST_HEIGHT, compactSize.height) : compactSize.height,
     };
-    const area = screen.getDisplayMatching(desired).workArea;
-    applyingBounds = true;
-    try {
-      listOpen = open;
-      win.setBounds(clampToWorkArea(desired, area, COMPACT_MIN_WIDTH, COMPACT_MIN_HEIGHT));
-    } finally {
-      applyingBounds = false;
-    }
+    win.setResizable(true);
+    applyBounds(desired, COMPACT_MIN_WIDTH, COMPACT_MIN_HEIGHT);
+    win.setResizable(!open);
     return listOpen;
   }
 
   function setExpanded(next) {
     if (!win || win.isDestroyed() || expanded === next) return expanded;
+    finishGestures();
     if (listOpen) setProgressList(false);
     saveBounds();
     const current = win.getBounds();
-    const desired = next
+    expanded = next;
+    const desired = expanded
       ? {
           ...(expandedBounds ?? {
-            x: current.x + current.width - Math.max(MIN_WIDTH, expandedSize.width),
-            y: current.y + current.height - Math.max(MIN_HEIGHT, expandedSize.height),
+            x: current.x + current.width - expandedSize.width,
+            y: current.y + current.height - expandedSize.height,
           }),
-          width: Math.max(MIN_WIDTH, expandedSize.width),
-          height: Math.max(MIN_HEIGHT, expandedSize.height),
+          ...expandedSize,
         }
-      : {
-          ...compactPosition,
-          width: Math.max(COMPACT_MIN_WIDTH, compactSize.width),
-          height: Math.max(COMPACT_MIN_HEIGHT, compactSize.height),
-        };
-    const area = screen.getDisplayMatching(desired).workArea;
-    applyingBounds = true;
-    try {
-      expanded = next;
-      win.setResizable(true);
-      win.setMinimumSize(
-        Math.min(COMPACT_MIN_WIDTH, area.width),
-        Math.min(COMPACT_MIN_HEIGHT, area.height),
-      );
-      win.setBounds(clampToWorkArea(desired, area, COMPACT_MIN_WIDTH, COMPACT_MIN_HEIGHT));
-    } finally {
-      applyingBounds = false;
-    }
+      : { ...compactPosition, ...compactSize };
+    win.setResizable(true);
+    applyBounds(desired, expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT, true);
     saveBounds();
     return expanded;
   }
 
+  function publishVisibility() {
+    const state = { visible: win.isVisible(), expanded, listOpen, minimizeCycle };
+    const signature = JSON.stringify(state);
+    if (signature === lastVisibility) return;
+    lastVisibility = signature;
+    win.webContents.send('dsh-card:visibility', state);
+  }
+
+  function wantsVisibility() {
+    return visibilityOverride ?? minimized;
+  }
+
   function updateVisibility() {
-    if (!win || win.isDestroyed() || !ready) return;
-    const keepForSend = Date.now() < suppressHideUntil;
-    if ((minimized || keepForSend) && !dismissed && !fullscreen) {
+    const visible = wantsVisibility() && !fullscreen;
+    if (!win || win.isDestroyed()) {
+      if (visible) create();
+      return;
+    }
+    if (!ready) return;
+    if (visible) {
       if (!win.isVisible()) {
         keepInWorkArea();
         win.showInactive();
       }
     } else if (win.isVisible()) {
+      finishGestures();
       saveBounds();
       win.hide();
     }
   }
 
   function create() {
+    ready = false;
+    lastVisibility = undefined;
     readLayout();
     const remembered = compactPosition && {
       ...compactPosition,
@@ -217,12 +245,13 @@ function createCardWindows() {
         height: COMPACT_HEIGHT,
       },
       area,
-      false,
+      COMPACT_MIN_WIDTH,
+      COMPACT_MIN_HEIGHT,
     );
     win = new BrowserWindow({
       ...bounds,
-      minWidth: Math.min(320, area.width),
-      minHeight: Math.min(120, area.height),
+      minWidth: Math.min(COMPACT_MIN_WIDTH, area.width),
+      minHeight: Math.min(COMPACT_MIN_HEIGHT, area.height),
       frame: false,
       backgroundColor: '#15191f',
       // 允许用户拖动边框调整大小；尺寸会按形态分别记住。
@@ -245,23 +274,23 @@ function createCardWindows() {
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.once('ready-to-show', () => {
       ready = true;
-      adoptActualSize();
+      managedBounds = win.getBounds();
       // 关闭光标穿透：窗口始终接收鼠标，拖动/缩放/按钮在任何位置都能用。
       win.setIgnoreMouseEvents(false);
       updateVisibility();
     });
     const scheduleSave = () => {
-      if (applyingBounds) return;
+      if (applyingBounds || dragging || listOpen || isManaged(win.getBounds())) return;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(saveBounds, 250);
     };
-    win.on('show', () => win.webContents.send('dsh-card:visibility', true));
-    win.on('hide', () => win.webContents.send('dsh-card:visibility', false));
+    win.on('show', publishVisibility);
+    win.on('hide', publishVisibility);
     win.on('move', scheduleSave);
     const finishPlacement = () => {
-      if (applyingBounds) return;
+      if (applyingBounds || dragging || listOpen || isManaged(win.getBounds())) return;
       keepInWorkArea();
-      saveBounds();
+      saveBounds(true);
     };
     win.on('moved', finishPlacement);
     win.on('resized', finishPlacement);
@@ -286,7 +315,7 @@ function createCardWindows() {
   let resizeStart;
 
   function startResize(edge, pointerX, pointerY) {
-    if (!win || win.isDestroyed()) return;
+    if (!win || win.isDestroyed() || listOpen) return;
     resizeEdge = typeof edge === 'string' ? edge : '';
     resizeStart = { x: pointerX, y: pointerY, bounds: win.getBounds() };
     if (!win.isResizable()) win.setResizable(true);
@@ -297,8 +326,8 @@ function createCardWindows() {
     const dx = pointerX - resizeStart.x;
     const dy = pointerY - resizeStart.y;
     const base = resizeStart.bounds;
-    const minWidth = COMPACT_MIN_WIDTH;
-    const minHeight = COMPACT_MIN_HEIGHT;
+    const minWidth = expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH;
+    const minHeight = expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT;
     let x = base.x;
     let y = base.y;
     let width = base.width;
@@ -322,6 +351,7 @@ function createCardWindows() {
       height = minHeight;
     }
     const area = screen.getDisplayMatching(base).workArea;
+    managedBounds = undefined;
     applyingBounds = true;
     try {
       win.setBounds(
@@ -344,35 +374,28 @@ function createCardWindows() {
     saveBounds();
   }
 
-  function startDrag(pointerX, pointerY) {
-    if (!win || win.isDestroyed()) return false;
-    const bounds = win.getBounds();
-    // Windows 上透明无框 + resizable:false 的窗口可能拒绝程序化 setBounds，
-    // 拖动期间临时放开 resizable，结束后恢复。
+  function startDrag(offsetX, offsetY) {
+    if (!win || win.isDestroyed() || dragging || listOpen) return false;
+    if (!Number.isFinite(offsetX) || !Number.isFinite(offsetY)) return false;
     dragResizable = win.isResizable();
     if (!dragResizable) win.setResizable(true);
-    dragging = { pointerX, pointerY, x: bounds.x, y: bounds.y };
+    dragging = { offsetX, offsetY };
     return true;
   }
 
-  function moveDrag(pointerX, pointerY) {
+  function moveDrag() {
     if (!dragging || !win || win.isDestroyed()) return false;
+    // 由主进程读取全局 DIP 坐标。混合缩放的屏幕使用同一套坐标。
+    const point = screen.getCursorScreenPoint();
     const bounds = win.getBounds();
-    const area = screen.getDisplayMatching(bounds).workArea;
-    const next = clampToWorkArea(
-      {
-        x: dragging.x + (pointerX - dragging.pointerX),
-        y: dragging.y + (pointerY - dragging.pointerY),
-        width: bounds.width,
-        height: bounds.height,
-      },
-      area,
-      expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
-      expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
-    );
+    const x = Math.round(point.x - dragging.offsetX);
+    const y = Math.round(point.y - dragging.offsetY);
+    if (x === bounds.x && y === bounds.y) return true;
+    dragging.point = point;
     applyingBounds = true;
     try {
-      win.setBounds(next);
+      // 拖动中允许跨在两块屏幕上，落下时再收进指针所在屏幕。
+      win.setBounds({ ...bounds, x, y });
     } finally {
       applyingBounds = false;
     }
@@ -381,10 +404,23 @@ function createCardWindows() {
 
   function endDrag() {
     if (!dragging) return;
+    const { point } = dragging;
     dragging = undefined;
-    if (win && !win.isDestroyed() && !dragResizable) win.setResizable(false);
+    if (!win || win.isDestroyed()) return;
+    if (point) {
+      const area = screen.getDisplayNearestPoint(point).workArea;
+      const size = expanded ? expandedSize : compactSize;
+      applyBounds(
+        { ...win.getBounds(), ...size },
+        expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
+        expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
+        true,
+        area,
+      );
+      saveBounds(true, true);
+    }
+    if (!dragResizable) win.setResizable(false);
     dragResizable = false;
-    saveBounds();
   }
 
   // 不再做点击穿透：窗口始终接收鼠标（用户要求拖动/缩放随时可用）。
@@ -392,38 +428,30 @@ function createCardWindows() {
     if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
   }
 
-  function setFullscreen(next) {
-    const value = Boolean(next);
-    if (value === fullscreen) return;
-    fullscreen = value;
-    updateVisibility();
-  }
-
-  function setHostMinimized(next) {
-    if (minimized === next) return;
-    minimized = next;
-    if (!next) dismissed = false;
-    if (next) {
-      if (!win) create();
-      else {
+  function setDesktopState(nextMinimized, nextFullscreen) {
+    const newMinimization = nextMinimized && !minimized;
+    if (nextMinimized !== minimized) visibilityOverride = undefined;
+    minimized = nextMinimized;
+    fullscreen = nextFullscreen;
+    if (newMinimization) {
+      minimizeCycle += 1;
+      if (win && !win.isDestroyed()) {
         if (listOpen) setProgressList(false);
         setExpanded(false);
       }
     }
     updateVisibility();
+    if (ready && win?.isVisible()) publishVisibility();
   }
 
-  function keepVisibleFor(ms) {
-    suppressHideUntil = Date.now() + Math.max(0, Number(ms) || 0);
-    if (!win || win.isDestroyed() || !ready) return;
-    if (!win.isVisible() && !dismissed) {
-      keepInWorkArea();
-      win.showInactive();
-    }
+  function toggleVisibility() {
+    if (fullscreen) return;
+    visibilityOverride = !wantsVisibility();
+    updateVisibility();
   }
 
   function dismiss() {
-    dismissed = true;
+    visibilityOverride = false;
     updateVisibility();
   }
 
@@ -437,11 +465,10 @@ function createCardWindows() {
   }
 
   return {
-    setHostMinimized,
-    setFullscreen,
+    setDesktopState,
     setInteractive,
     setExpanded,
-    keepVisibleFor,
+    toggleVisibility,
     startDrag,
     moveDrag,
     endDrag,

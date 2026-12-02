@@ -3,7 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src data: https:"
+    />
     <title>DSH 会话浮窗</title>
     <link rel="stylesheet" href="./card.css" />
     <script defer src="./card-markdown.js"></script>
@@ -41,8 +44,11 @@
       <ul id="progress-list-rows"></ul>
     </section>
     <header class="titlebar" data-hit>
-      <span class="window-grip" title="拖动浮窗" aria-hidden="true"></span>
+      <nav id="sessions" class="sessions" aria-label="切换会话"></nav>
       <div class="window-actions">
+        <button type="button" id="new-session" aria-label="新建会话" title="新建会话">＋</button>
+        <button type="button" id="interaction-open" aria-haspopup="dialog" hidden>待处理</button>
+        <button type="button" id="stop-turn" hidden>停止任务</button>
         <button type="button" id="open">回到主界面 <span aria-hidden="true">↗</span></button>
         <button type="button" id="collapse" title="收成进度条" aria-label="缩成进度条">进度条</button>
         <button type="button" id="close" class="close" title="收起浮窗" aria-label="收起浮窗">
@@ -68,7 +74,9 @@
           <span id="model-label">选择模型</span><span aria-hidden="true">▾</span>
         </button>
       </div>
+      <div id="draft-files" class="draft-files" hidden></div>
       <form id="composer">
+        <button id="pick-files" type="button" aria-label="添加图片或文件">附件</button>
         <label class="sr-only" for="draft">输入消息</label>
         <textarea id="draft" rows="2" maxlength="32000" placeholder="选择会话以继续对话" disabled></textarea>
         <button id="send" class="send" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button>
@@ -78,6 +86,19 @@
         <span class="shortcut">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </footer>
+    <dialog id="interaction-dialog" aria-labelledby="interaction-title" data-hit>
+      <div class="model-picker-header">
+        <h2 id="interaction-title">待处理</h2>
+        <button type="button" id="interaction-close" aria-label="关闭待处理">×</button>
+      </div>
+      <form id="interaction-form">
+        <div id="interaction-content"></div>
+        <div class="model-picker-footer">
+          <span id="interaction-status" role="status"></span>
+          <div id="interaction-actions"></div>
+        </div>
+      </form>
+    </dialog>
     <dialog id="model-picker" aria-labelledby="model-picker-title" data-hit>
       <div class="model-picker-header">
         <h2 id="model-picker-title">选择模型</h2>
@@ -85,6 +106,7 @@
       </div>
       <label class="sr-only" for="model-options">可用模型</label>
       <select id="model-options" size="7" disabled></select>
+      <label id="effort-field" for="model-effort" hidden>思考强度<select id="model-effort"></select></label>
       <div class="model-picker-footer">
         <span id="model-message" role="status"></span>
         <button type="button" id="model-apply" disabled>切换</button>
