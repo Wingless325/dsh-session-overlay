@@ -36,6 +36,7 @@ export function apply(ctx: HostContext): void {
   const workspace = ctx.workspaceRegistry;
   const media = {
     fileUploads: ctx.get('fileUploads'),
+    liveAgent: (id: string) => ctx.agents.get(id),
     fs: ctx.get('fs'),
     maxImageBytes: ctx.get('attachments')?.imageLimits?.maxImageBytes,
   };

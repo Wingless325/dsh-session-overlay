@@ -47,6 +47,9 @@ function createCardWindows() {
   let interactive = false;
   let dragging;
   let fullscreen = false;
+  let fullscreenDisplay;
+  let displaySettings = { mode: 'background', pauseUntil: null, displayId: null, privacy: false };
+  let activity = { running: false, pending: false };
 
   function readLayout() {
     try {
@@ -86,6 +89,24 @@ function createCardWindows() {
     }
   }
 
+  function pinnedDisplay() {
+    return displaySettings.displayId === null
+      ? undefined
+      : screen.getAllDisplays().find((item) => String(item.id) === displaySettings.displayId);
+  }
+
+  function currentDisplay() {
+    const pinned = pinnedDisplay();
+    if (pinned) return pinned;
+    if (win && !win.isDestroyed()) return screen.getDisplayMatching(win.getBounds());
+    if (compactPosition) return screen.getDisplayMatching({ ...compactPosition, ...compactSize });
+    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  }
+
+  function blocksFullscreen() {
+    return fullscreen && (fullscreenDisplay === undefined || currentDisplay().id === fullscreenDisplay);
+  }
+
   function isManaged(bounds) {
     return managedBounds && Object.keys(bounds).every((key) => bounds[key] === managedBounds[key]);
   }
@@ -95,7 +116,7 @@ function createCardWindows() {
     minWidth,
     minHeight,
     updateLimits = false,
-    area = screen.getDisplayMatching(bounds).workArea,
+    area = (pinnedDisplay() ?? screen.getDisplayMatching(bounds)).workArea,
   ) {
     applyingBounds = true;
     try {
@@ -137,7 +158,7 @@ function createCardWindows() {
   function keepInWorkArea() {
     if (applyingBounds || dragging || !win || win.isDestroyed()) return;
     const bounds = win.getBounds();
-    const area = screen.getDisplayMatching(bounds).workArea;
+    const area = (pinnedDisplay() ?? screen.getDisplayMatching(bounds)).workArea;
     const next = clampToWorkArea(
       bounds,
       area,
@@ -145,8 +166,13 @@ function createCardWindows() {
       expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
     );
     if (Object.keys(next).some((key) => next[key] !== bounds[key])) {
-      applyBounds(next, expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT);
+      applyBounds(next, expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT, true, area);
     }
+  }
+
+  function onDisplayChange() {
+    keepInWorkArea();
+    updateVisibility();
   }
 
   function finishGestures() {
@@ -189,11 +215,12 @@ function createCardWindows() {
     win.setResizable(true);
     applyBounds(desired, expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT, true);
     saveBounds();
+    updateVisibility();
     return expanded;
   }
 
   function publishVisibility() {
-    const state = { visible: win.isVisible(), expanded, listOpen, minimizeCycle };
+    const state = { visible: win.isVisible(), expanded, listOpen, minimizeCycle, compactPrivacy: displaySettings.privacy };
     const signature = JSON.stringify(state);
     if (signature === lastVisibility) return;
     lastVisibility = signature;
@@ -201,11 +228,12 @@ function createCardWindows() {
   }
 
   function wantsVisibility() {
-    return visibilityOverride ?? desktopInBackground;
+    const modeAllows = displaySettings.mode === 'background' || activity[displaySettings.mode];
+    return visibilityOverride ?? (desktopInBackground && !displaySettings.pauseUntil && (modeAllows || expanded));
   }
 
   function updateVisibility() {
-    const visible = wantsVisibility() && !fullscreen;
+    const visible = wantsVisibility() && !blocksFullscreen();
     if (!win || win.isDestroyed()) {
       if (visible) create();
       return;
@@ -226,15 +254,12 @@ function createCardWindows() {
   function create() {
     ready = false;
     lastVisibility = undefined;
-    readLayout();
     const remembered = compactPosition && {
       ...compactPosition,
       width: compactSize.width,
       height: compactSize.height,
     };
-    const area = (
-      remembered ? screen.getDisplayMatching(remembered) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    ).workArea;
+    const area = currentDisplay().workArea;
     expanded = false;
     listOpen = false;
     const bounds = clampToWorkArea(
@@ -294,8 +319,9 @@ function createCardWindows() {
     };
     win.on('moved', finishPlacement);
     win.on('resized', finishPlacement);
-    screen.on('display-metrics-changed', keepInWorkArea);
-    screen.on('display-removed', keepInWorkArea);
+    screen.on('display-added', onDisplayChange);
+    screen.on('display-metrics-changed', onDisplayChange);
+    screen.on('display-removed', onDisplayChange);
     win.on('resize', scheduleSave);
     win.on('close', (event) => {
       event.preventDefault();
@@ -350,7 +376,7 @@ function createCardWindows() {
       if (resizeEdge.includes('n')) y = base.y + base.height - minHeight;
       height = minHeight;
     }
-    const area = screen.getDisplayMatching(base).workArea;
+    const area = (pinnedDisplay() ?? screen.getDisplayMatching(base)).workArea;
     managedBounds = undefined;
     applyingBounds = true;
     try {
@@ -395,7 +421,11 @@ function createCardWindows() {
     applyingBounds = true;
     try {
       // 拖动中允许跨在两块屏幕上，落下时再收进指针所在屏幕。
-      win.setBounds({ ...bounds, x, y });
+      const pinned = pinnedDisplay();
+      const next = { ...bounds, x, y };
+      win.setBounds(pinned ? clampToWorkArea(
+        next, pinned.workArea, expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
+      ) : next);
     } finally {
       applyingBounds = false;
     }
@@ -408,7 +438,7 @@ function createCardWindows() {
     dragging = undefined;
     if (!win || win.isDestroyed()) return;
     if (point) {
-      const area = screen.getDisplayNearestPoint(point).workArea;
+      const area = (pinnedDisplay() ?? screen.getDisplayNearestPoint(point)).workArea;
       const size = expanded ? expandedSize : compactSize;
       applyBounds(
         { ...win.getBounds(), ...size },
@@ -421,6 +451,9 @@ function createCardWindows() {
     }
     if (!dragResizable) win.setResizable(false);
     dragResizable = false;
+    if (point) setImmediate(() => {
+      if (win && !win.isDestroyed()) updateVisibility();
+    });
   }
 
   // 不再做点击穿透：窗口始终接收鼠标（用户要求拖动/缩放随时可用）。
@@ -428,11 +461,12 @@ function createCardWindows() {
     if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
   }
 
-  function setDesktopState(background, nextFullscreen) {
+  function setDesktopState(background, nextFullscreen, displayId) {
     const enteredBackground = background && !desktopInBackground;
     if (background !== desktopInBackground) visibilityOverride = undefined;
     desktopInBackground = background;
     fullscreen = nextFullscreen;
+    fullscreenDisplay = displayId;
     if (enteredBackground) {
       minimizeCycle += 1;
       if (win && !win.isDestroyed()) {
@@ -444,8 +478,25 @@ function createCardWindows() {
     if (ready && win?.isVisible()) publishVisibility();
   }
 
+  function setDisplaySettings(next) {
+    const moved = next.displayId !== displaySettings.displayId;
+    if (next.pauseUntil !== displaySettings.pauseUntil || next.mode !== displaySettings.mode) visibilityOverride = undefined;
+    displaySettings = next;
+    if (moved) {
+      finishGestures();
+      keepInWorkArea();
+    }
+    updateVisibility();
+    if (ready && win?.isVisible()) publishVisibility();
+  }
+
+  function setActivity(next) {
+    activity = next;
+    updateVisibility();
+  }
+
   function toggleVisibility() {
-    if (fullscreen) return;
+    if (blocksFullscreen()) return;
     visibilityOverride = !wantsVisibility();
     updateVisibility();
   }
@@ -456,16 +507,20 @@ function createCardWindows() {
   }
 
   function destroy() {
-    screen.removeListener('display-metrics-changed', keepInWorkArea);
-    screen.removeListener('display-removed', keepInWorkArea);
+    screen.removeListener('display-added', onDisplayChange);
+    screen.removeListener('display-metrics-changed', onDisplayChange);
+    screen.removeListener('display-removed', onDisplayChange);
     saveBounds();
     win?.destroy();
     win = undefined;
     ready = false;
   }
 
+  readLayout();
   return {
     setDesktopState,
+    setDisplaySettings,
+    setActivity,
     setInteractive,
     setExpanded,
     toggleVisibility,

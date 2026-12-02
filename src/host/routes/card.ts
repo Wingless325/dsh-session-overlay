@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { CardFeed, CardSessionInfo } from '../card-feed.ts';
+import type { CardEvent, CardFeed, CardSessionInfo } from '../card-feed.ts';
 import type { CardDecision, CardInteraction, QuestionAnswer } from '../../shared/card-interaction.ts';
-import { loadCardImage, stageCardFile, type CardMediaServices, type ImageRef } from '../card-media.ts';
+import { loadCardImage, markdownSources, stageCardFile, type CardMediaServices, type ImageRef } from '../card-media.ts';
 import type { CardDesktop } from '../card-desktop.ts';
 import type { RouteInput } from './types.ts';
 import type { RouteResult } from '../http.ts';
@@ -29,9 +29,11 @@ export type SessionController = {
         | { kind: 'session'; sessionId: string }
         | { kind: 'subagent'; parentSessionId: string; childSessionId: string; mode: 'unknown' };
       maxMessages: number;
+      beforeSeq?: number;
+      throughSeq?: number;
     },
     signal: AbortSignal,
-  ): Promise<{ records: readonly { event: unknown }[] }>;
+  ): Promise<{ records: readonly { event: unknown }[]; hasMore?: boolean }>;
   create?(request: { cwd?: string; workspaceId?: string }): Promise<{ sessionId: string }>;
   attachment?(request: { sessionId: string; attachment: ImageRef }): Promise<{ data: string }>;
   cancel?(request: { sessionId: string }): { accepted: true };
@@ -79,24 +81,20 @@ export async function handleCardRoutes(
   if (input.rest === 'card-debug' && input.method === 'GET') {
     return okResult({ ...cardFeed.stats(), revision: cardFeed.snapshot().revision });
   }
+  if (input.rest === 'card-activity' && input.method === 'GET') {
+    const since = Number(input.url.searchParams.get('since') ?? -1);
+    await cardFeed.waitForRevision(since, 8000, undefined, signal);
+    const tasks = cardFeed.progress().filter((task) => !isArchived(task.sessionId));
+    return okResult({
+      revision: cardFeed.revision(),
+      running: tasks.some((task) => task.phase === 'thinking' || task.phase === 'working' || task.phase === 'replying'),
+      pending: tasks.some((task) => task.phase === 'waiting'),
+    });
+  }
   if (input.rest === 'card-progress' && input.method === 'GET') {
     const since = Number(input.url.searchParams.get('since') ?? -1);
     await cardFeed.waitForRevision(since, 8000, undefined, signal);
     const archivedIds = new Set(workspace?.archivedSessionIds);
-    const candidate = desktop?.selection().currentSessionId;
-    if (candidate && controller && !archivedIds.has(candidate)) {
-      try {
-        await cardFeed.loadHistory(candidate, async () => {
-          const { records } = await controller.page(
-            { address: { kind: 'session', sessionId: candidate }, maxMessages: 30 },
-            signal,
-          );
-          return records.map((record) => record.event);
-        });
-      } catch {
-        /* Native task status remains available if history cannot be read yet. */
-      }
-    }
     const selection = desktop?.selection();
     const preferred =
       selection?.currentSessionId && !isArchived(selection.currentSessionId) ? selection.currentSessionId : null;
@@ -129,6 +127,7 @@ export async function handleCardRoutes(
           phase: currentRun?.phase ?? result?.phase ?? 'idle',
           startedAt: currentRun?.startedAt ?? result?.startedAt ?? 0,
           finishedAt: result && !currentRun ? result.finishedAt : 0,
+          activeAgents: current?.activeAgents ?? 0,
           lastUser: selection?.sessionTitle || current?.lastUser || result?.lastUser,
         }
       : null;
@@ -138,7 +137,7 @@ export async function handleCardRoutes(
       task: currentSession,
       currentSession,
       desktopConnected: selection?.connected ?? false,
-      otherActive: Math.max(0, busy.length - 1),
+      otherActive: busy.filter((task) => task.sessionId !== preferred && task.phase !== 'waiting').length,
       preferredSessionId: preferred,
       tasks: busy,
       recent,
@@ -231,6 +230,26 @@ export async function handleCardRoutes(
     });
     return isArchived(sessionId) ? archived() : okResult(cardFeed.snapshot(sessionId));
   }
+  if (input.rest === 'card-outcome') {
+    if (input.method !== 'GET') return methodNotAllowed();
+    const sessionId = input.url.searchParams.get('session') ?? '';
+    const id = input.url.searchParams.get('outcome') ?? '';
+    if (!controller || !sessionId || !id || isArchived(sessionId)) return failResult('bad-request', '找不到这条结果');
+    try {
+      const result = await cardFeed.loadResult(sessionId, id, async ({ beforeSeq, throughSeq }) => {
+        const page = await controller.page({
+          address: { kind: 'session', sessionId }, maxMessages: 50,
+          ...(beforeSeq === undefined ? {} : { beforeSeq }),
+          ...(throughSeq === undefined ? {} : { throughSeq }),
+        }, signal);
+        return { events: page.records.map((record) => record.event as CardEvent), hasMore: page.hasMore };
+      });
+      if (isArchived(sessionId)) return archived();
+      return result ? okResult({ ok: true, ...result }) : failResult('bad-request', '暂时找不到这一轮的结果，提醒已保留。');
+    } catch {
+      return failResult('generate-error', '读取回合结果失败，请重试。');
+    }
+  }
   if (input.rest === 'card-subagent') {
     if (input.method !== 'GET') return methodNotAllowed();
     const parent = input.url.searchParams.get('session') ?? '';
@@ -266,13 +285,14 @@ export async function handleCardRoutes(
     }
     if (typeof id !== 'string' || !id || id.length > 160 || isArchived(id))
       return failResult('bad-request', '该会话已不可用');
+    if (!desktop.selection().connected) return failResult('generate-error', '主界面正在重连，暂时无法切换会话');
     const { items } = await controller.list({}, signal);
     if (!items.some((item) => item.sessionId === id && item.origin !== 'subagent')) {
       return failResult('bad-request', '找不到这个会话');
     }
     return (await desktop.select(id, signal))
       ? okResult({ ok: true, sessionId: id })
-      : failResult('generate-error', '主界面未确认切换，请重试');
+      : failResult('generate-error', desktop.selection().connected ? '主界面未确认切换，请重试' : '主界面正在重连，暂时无法切换会话');
   }
   if (input.rest === 'card-read-outcome') {
     if (input.method !== 'POST') return methodNotAllowed();
@@ -315,6 +335,23 @@ export async function handleCardRoutes(
       return failResult('generate-error', 'DSH 未能新建会话，请重试');
     }
   }
+  if (input.rest === 'card-check-files') {
+    if (input.method !== 'POST') return methodNotAllowed();
+    if (!media?.fileUploads?.resolve || !media.liveAgent) return failResult('unsupported', '暂时无法验证附件');
+    try {
+      const { sessionId, receipts } = JSON.parse(input.body ?? '{}');
+      if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 160 || !Array.isArray(receipts) ||
+          !receipts.every((receipt) => typeof receipt === 'string' && /^[a-f0-9-]{36}$/i.test(receipt))) {
+        return failResult('bad-request', '附件清单无效');
+      }
+      if (isArchived(sessionId)) return archived();
+      const agent = media.liveAgent(sessionId);
+      const invalid = receipts.filter((receipt: string) => !agent || !media.fileUploads?.resolve?.(agent, receipt));
+      return okResult({ ok: true, invalid });
+    } catch {
+      return failResult('generate-error', '暂时无法验证附件');
+    }
+  }
   if (input.rest === 'card-upload') {
     if (input.method !== 'POST') return methodNotAllowed();
     if (!media?.fileUploads) return failResult('unsupported', '附件发送暂不可用');
@@ -338,17 +375,23 @@ export async function handleCardRoutes(
     const key = input.url.searchParams.get('id');
     const source = input.url.searchParams.get('source');
     const child = input.url.searchParams.get('child') ?? undefined;
+    const outcome = input.url.searchParams.get('outcome');
     if (!id || isArchived(id)) return archived();
+    const frames = outcome ? cardFeed.result(id, outcome)?.frames : undefined;
     try {
       if (key) {
-        const image = cardFeed.media(id, key, child);
+        const image = outcome
+          ? frames?.find((frame) => frame.media?.some((item) => item.id === key))?.media?.find((item) => item.id === key)
+          : cardFeed.media(id, key, child);
         if (image?.mediaType) {
           const data = image.attachment
             ? (await controller?.attachment?.({ sessionId: id, attachment: image.attachment }))?.data
             : image.data;
           if (data) return okResult({ ok: true, mediaType: image.mediaType, data });
         }
-      } else if (source && controller && media && cardFeed.hasMarkdownImage(id, source)) {
+      } else if (source && controller && media && (outcome
+        ? frames?.some((frame) => markdownSources(frame.text).includes(source))
+        : cardFeed.hasMarkdownImage(id, source))) {
         const { items } = await controller.list({}, signal);
         const image = await loadCardImage(media, source, items.find((item) => item.sessionId === id)?.cwd, signal);
         if (image) return okResult({ ok: true, ...image });
@@ -373,7 +416,9 @@ export async function handleCardRoutes(
     if (typeof id !== 'string' || !id || id.length > 160) return failResult('bad-request', '请选择会话');
     if (isArchived(id)) return archived();
     const target = desktop.interaction(id);
-    if (input.method === 'GET') return okResult({ ok: true, interaction: target ?? null });
+    const connected = desktop.selection().connected;
+    if (input.method === 'GET') return okResult({ ok: true, connected, interaction: target ?? null });
+    if (!connected) return failResult('generate-error', '主界面正在重连，暂时无法处理请求');
     if (!target || target.key !== body?.key) {
       return failResult('bad-request', '这条请求已处理或暂不可用，请刷新后重试');
     }
@@ -460,6 +505,10 @@ export async function handleCardRoutes(
     } catch (error) {
       if (error instanceof Error && /does not support image input/i.test(error.message)) {
         return failResult('generate-error', '当前模型不支持图片输入，请先切换到支持图片的模型。');
+      }
+      if (error instanceof Error && (/File was not uploaded for this session/i.test(error.message) ||
+        (error as Error & { details?: { reason?: string } }).details?.reason === 'FILE_NOT_STAGED')) {
+        return failResult('attachment-expired', '附件已失效，请重新添加后发送。');
       }
       return failResult('generate-error', 'DSH 未确认接收，请重试或在主窗口查看');
     }

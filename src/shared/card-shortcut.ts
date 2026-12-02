@@ -21,6 +21,25 @@ const namedKeys = new Set([
 
 export type ShortcutState = { accelerator: string | null; defaultAccelerator: string; active: boolean };
 
+
+export const displayModes = ['background', 'running', 'pending'] as const;
+export type DisplayMode = (typeof displayModes)[number];
+export type DisplaySettings = { mode: DisplayMode; pauseUntil: number | null; displayId: string | null; privacy: boolean };
+export type DisplayChange = { mode: DisplayMode } | { paused: boolean } | { displayId: string | null } | { privacy: boolean };
+export type OverlaySettings = ShortcutState & {
+  display: DisplaySettings;
+  displays: { id: string; label: string; primary: boolean }[];
+};
+export type OverlayChange = { accelerator: string | null } | { display: DisplayChange };
+
+export function isDisplayMode(value: unknown): value is DisplayMode {
+  return displayModes.some((mode) => mode === value);
+}
+
+export function isDisplayId(value: unknown): value is string {
+  return typeof value === 'string' && /^-?\d{1,12}$/.test(value);
+}
+
 export function normalizeShortcut(value: unknown): string | null | undefined {
   if (value === null) return null;
   if (typeof value !== 'string' || value.length > 80) return undefined;

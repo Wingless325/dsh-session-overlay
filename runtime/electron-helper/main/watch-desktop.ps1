@@ -29,6 +29,7 @@ public static class DshWindowState {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr handle, out RECT rect);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr handle, System.Text.StringBuilder name, int size);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr handle, int flags);
@@ -53,6 +54,8 @@ public static class DshWindowState {
   }
 }
 '@
+
+try { [void][DshWindowState]::SetThreadDpiAwarenessContext([IntPtr](-4)) } catch { }
 
 $owner = Get-Process -Id $OwnerProcessId -ErrorAction SilentlyContinue
 $targets = @(
@@ -94,6 +97,7 @@ function Get-DshState {
   }
 
   $fullscreen = $false
+  $fullscreenPoint = 'null'
   $foreground = [DshWindowState]::GetForegroundWindow()
   if ($foreground -ne [IntPtr]::Zero -and [DshWindowState]::IsWindowVisible($foreground)) {
     $name = New-Object System.Text.StringBuilder 256
@@ -116,15 +120,18 @@ function Get-DshState {
         $coversMonitor = ($rect.Left -le $m.Left) -and ($rect.Top -le $m.Top) -and ($rect.Right -ge $m.Right) -and ($rect.Bottom -ge $m.Bottom)
         if ($coversMonitor -and -not $ownProcess -and ($excluded -notcontains $class) -and -not [DshWindowState]::IsIconic($foreground)) {
           $fullscreen = $true
+          $centerX = [int](($m.Left + $m.Right) / 2)
+          $centerY = [int](($m.Top + $m.Bottom) / 2)
+          $fullscreenPoint = ('{{"x":{0},"y":{1}}}' -f $centerX, $centerY)
         }
       }
     }
   }
 
   if ($desktopWindowPid -eq 0) { $script:unfocused = $false }
-  return ('{{"minimized":{0},"hidden":{1},"unfocused":{2},"fullscreen":{3}}}' -f
+  return ('{{"minimized":{0},"hidden":{1},"unfocused":{2},"fullscreen":{3},"fullscreenPoint":{4}}}' -f
     $minimized.ToString().ToLower(), $hidden.ToString().ToLower(),
-    $script:unfocused.ToString().ToLower(), $fullscreen.ToString().ToLower())
+    $script:unfocused.ToString().ToLower(), $fullscreen.ToString().ToLower(), $fullscreenPoint)
 }
 
 if ($Minimize) {

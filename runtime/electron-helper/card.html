@@ -21,26 +21,24 @@
           <span id="progress-elapsed" class="progress-elapsed"></span>
         </div>
         <div class="progress-detail" id="progress-detail">连接 DeepSeek Harness</div>
-        <div class="progress-task" id="progress-task" hidden>
-          <span id="progress-title"></span>
-          <button type="button" id="progress-other" aria-expanded="false" aria-controls="progress-list" hidden></button>
-          <button
-            type="button"
-            id="progress-alerts"
-            aria-expanded="false"
-            aria-controls="progress-list"
-            hidden
-          ></button>
-        </div>
       </div>
       <div class="progress-actions">
+        <button type="button" id="progress-unfollow" title="取消关注后台任务" aria-label="取消关注后台任务" hidden>已关注</button>
         <button type="button" id="progress-review" hidden>去 DSH 处理</button>
         <button type="button" id="expand" aria-label="展开会话">展开 <span aria-hidden="true">↗</span></button>
         <button type="button" id="compact-close" class="close" title="收起浮窗" aria-label="收起浮窗">×</button>
       </div>
+      <div class="progress-task" id="progress-task" hidden>
+        <span id="progress-title"></span>
+        <button type="button" id="progress-subagents" class="progress-chip" hidden></button>
+        <button type="button" id="progress-other" class="progress-chip" aria-expanded="false" aria-controls="progress-list" hidden></button>
+        <button type="button" id="progress-pending" class="progress-chip" aria-expanded="false" aria-controls="progress-list" hidden></button>
+        <button type="button" id="progress-results" class="progress-chip" aria-expanded="false" aria-controls="progress-list" hidden></button>
+        <button type="button" id="progress-failures" class="progress-chip" aria-expanded="false" aria-controls="progress-list" hidden></button>
+      </div>
     </section>
-    <section class="progress-list" id="progress-list" aria-label="并行任务" data-hit hidden>
-      <header><strong>任务进度</strong><button type="button" id="progress-list-close">收起</button></header>
+    <section class="progress-list" id="progress-list" aria-labelledby="progress-list-heading" data-hit hidden>
+      <header><strong id="progress-list-heading">任务进度</strong><button type="button" id="progress-list-close">收起</button></header>
       <ul id="progress-list-rows"></ul>
     </section>
     <header class="titlebar" data-hit>
@@ -56,6 +54,7 @@
         </button>
       </div>
     </header>
+    <div id="desktop-status" class="desktop-status" role="status" hidden>主界面正在重连，暂时无法切换会话或处理请求</div>
     <main class="transcript" id="transcript" aria-label="会话记录" tabindex="0" data-hit>
       <div class="messages" id="messages"></div>
     </main>
@@ -86,6 +85,13 @@
         <span class="shortcut">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </footer>
+    <dialog id="outcome-dialog" aria-labelledby="outcome-title" data-hit>
+      <div class="model-picker-header">
+        <h2 id="outcome-title">回合结果</h2>
+        <button type="button" id="outcome-close" aria-label="关闭回合结果" autofocus>×</button>
+      </div>
+      <div id="outcome-content" aria-live="polite"></div>
+    </dialog>
     <dialog id="interaction-dialog" aria-labelledby="interaction-title" data-hit>
       <div class="model-picker-header">
         <h2 id="interaction-title">待处理</h2>

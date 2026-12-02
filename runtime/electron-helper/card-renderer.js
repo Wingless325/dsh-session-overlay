@@ -4,6 +4,10 @@ const bridge = window.cardBridge;
 const sessionsNode = document.getElementById('sessions');
 const stopTurn = document.getElementById('stop-turn');
 const interactionOpen = document.getElementById('interaction-open');
+const desktopStatus = document.getElementById('desktop-status');
+const outcomeDialog = document.getElementById('outcome-dialog');
+const outcomeTitle = document.getElementById('outcome-title');
+const outcomeContent = document.getElementById('outcome-content');
 const interactionDialog = document.getElementById('interaction-dialog');
 const interactionTitle = document.getElementById('interaction-title');
 const interactionForm = document.getElementById('interaction-form');
@@ -39,7 +43,15 @@ const progressTask = document.getElementById('progress-task');
 const progressTitle = document.getElementById('progress-title');
 const progressOther = document.getElementById('progress-other');
 const progressReview = document.getElementById('progress-review');
-const progressAlerts = document.getElementById('progress-alerts');
+const progressUnfollow = document.getElementById('progress-unfollow');
+const progressSubagents = document.getElementById('progress-subagents');
+const progressListHeading = document.getElementById('progress-list-heading');
+const progressGroups = {
+  background: { button: progressOther, label: '后台运行', chip: '后台运行' },
+  pending: { button: document.getElementById('progress-pending'), label: '待处理', chip: '待处理' },
+  completed: { button: document.getElementById('progress-results'), label: '完成未读', chip: '完成未读' },
+  failed: { button: document.getElementById('progress-failures'), label: '运行失败', chip: '失败' },
+};
 const progressList = document.getElementById('progress-list');
 const progressRows = document.getElementById('progress-list-rows');
 const compactSupported = typeof bridge.progress === 'function' && typeof bridge.setExpanded === 'function';
@@ -79,7 +91,9 @@ let minimizeCycle;
 let shownMinimizeCycle;
 let selectionRevision;
 let switchingSession = false;
-let connected = false;
+let creatingSession = false;
+let connected;
+let interactionConnected = true;
 let reading = false;
 let displayedApprovals = '';
 let selectedModel;
@@ -91,18 +105,24 @@ let modelPickerSession = '';
 let modelCatalogSerial = 0;
 let modelSwitchSession = '';
 let expanded = !compactSupported;
+let compactPrivacy = false;
 let changingMode = false;
 let progressRevision = -1;
 let currentProgress = null;
 let progressConnected = false;
 let disconnectedAt = 0;
 let displayedProgressTask;
+let followedRun;
 let listOpen = false;
 let listChanging = false;
 let listSignature = '';
+let progressListGroup = 'background';
+let pendingSubagentSession;
+let displayedCompletions = [];
 let progressActionError;
 const seenOutcomes = new Set();
-let pendingOutcomeReview;
+let outcomeReviewOnly = false;
+let outcomeReadSerial = 0;
 let progressClock;
 document.body.dataset.mode = expanded ? 'expanded' : 'compact';
 
@@ -118,8 +138,70 @@ function sessionTitle(session) {
 }
 
 function submission(id) {
-  if (!submissions.has(id)) submissions.set(id, { queued: new Set(), observed: new Map() });
+  if (!submissions.has(id)) {
+    let retry;
+    try {
+      const saved = JSON.parse(localStorage.getItem('dsh-card-send:' + id) || 'null');
+      if (saved && typeof saved.original === 'string' && typeof saved.text === 'string' &&
+        typeof saved.requestId === 'string' && Array.isArray(saved.receipts) && saved.receipts.length) retry = saved;
+    } catch {
+      // An unreadable retry record does not affect the draft.
+    }
+    submissions.set(id, { queued: new Set(), observed: new Map(), retry });
+  }
   return submissions.get(id);
+}
+
+function storeDraftItem(key, value) {
+  try {
+    if (value === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Keep the current draft available in memory if local storage is unavailable.
+  }
+}
+
+function draftAttachments(id) {
+  if (!id) return [];
+  if (!stagedFiles.has(id)) {
+    let files = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem('dsh-card-files:' + id) || '[]');
+      if (Array.isArray(saved)) files = saved.filter((file) => file && typeof file.name === 'string' &&
+        typeof file.receiptId === 'string' && /^[a-f0-9-]{36}$/i.test(file.receiptId));
+    } catch {
+      // An unreadable attachment record does not affect the text draft.
+    }
+    stagedFiles.set(id, files);
+    submission(id).verifyFiles = files.length > 0;
+  }
+  return stagedFiles.get(id);
+}
+
+function saveAttachments(id, files) {
+  stagedFiles.set(id, files);
+  storeDraftItem('dsh-card-files:' + id, files.length ? files.map(({ receiptId, name }) => ({ receiptId, name })) : undefined);
+}
+
+async function verifyAttachments(id) {
+  const state = submission(id);
+  const files = draftAttachments(id);
+  if (!files.length || state.checkingFiles || typeof bridge.checkFiles !== 'function') return;
+  state.checkingFiles = true;
+  state.verifyFiles = false;
+  updateComposer();
+  try {
+    const result = await bridge.checkFiles({ sessionId: id, receipts: files.map((file) => file.receiptId) });
+    if (!result?.ok || !Array.isArray(result.invalid)) return;
+    const invalid = new Set(result.invalid);
+    const checked = new Set(files.map((file) => file.receiptId));
+    for (const file of draftAttachments(id)) if (checked.has(file.receiptId)) file.expired = invalid.has(file.receiptId);
+  } catch {
+    // The host still validates the upload on send.
+  } finally {
+    state.checkingFiles = false;
+    if (sessionId === id) updateComposer();
+  }
 }
 
 function draftValue(id) {
@@ -159,6 +241,8 @@ function updateStatus() {
   if (state.error) setStatus(state.error, true);
   else if (state.sending) setStatus('正在提交');
   else if (reading) setStatus('正在读取会话');
+  else if (state.checkingFiles) setStatus('正在检查草稿附件');
+  else if (draftAttachments(sessionId).some((file) => file.expired)) setStatus('请移除已失效的附件，再重新添加。', true);
   else if (phase === 'error') setStatus(phases.error, true);
   else {
     const queue = state.queued.size ? '已排队 ' + state.queued.size + ' 条' : '';
@@ -345,19 +429,25 @@ function updateComposer() {
   targetLabel.textContent = selected ? '发送到 ' + sessionTitle(selected) : '请选择会话';
   targetLabel.title = targetLabel.textContent;
   const sending = selected && submission(sessionId).sending;
-  const files = stagedFiles.get(sessionId) ?? [];
+  const files = draftAttachments(sessionId);
+  const checkingFiles = selected && (submission(sessionId).checkingFiles ||
+    (typeof bridge.checkFiles === 'function' && submission(sessionId).verifyFiles));
   const picking = selected && submission(sessionId).picking;
   send.disabled =
     !selected ||
     switchingSession ||
     sending ||
     picking ||
+    checkingFiles ||
+    files.some((file) => file.expired) ||
     modelSwitchSession === sessionId ||
     (!draft.value.trim() && !files.length);
   pickFilesButton.disabled =
     !selected || switchingSession || picking || sending || typeof bridge.pickFiles !== 'function';
   pickFilesButton.textContent = picking ? '添加中' : '附件';
   renderDraftFiles(files, Boolean(sending || picking));
+  desktopStatus.hidden = connected !== false;
+  newSessionButton.disabled = typeof bridge.newSession !== 'function' || connected === false || creatingSession;
   send.firstChild.textContent = sending ? '提交中 ' : '发送 ';
   updateModelTrigger(selected);
   renderStopTurn();
@@ -372,17 +462,16 @@ function renderDraftFiles(files, disabled) {
   draftFiles.replaceChildren(
     ...files.map((file) => {
       const chip = node('span', 'draft-file');
-      const label = node('span', '', file.name);
-      label.title = file.name;
+      chip.dataset.expired = String(Boolean(file.expired));
+      const label = node('span', '', file.name + (file.expired ? '（已失效）' : ''));
+      label.title = label.textContent;
       const remove = node('button', '', '×');
       remove.type = 'button';
       remove.disabled = disabled;
       remove.setAttribute('aria-label', '移除附件 ' + file.name);
       remove.addEventListener('click', () => {
-        stagedFiles.set(
-          sessionId,
-          files.filter((item) => item !== file),
-        );
+        saveAttachments(sessionId, files.filter((item) => item !== file));
+        submission(sessionId).error = undefined;
         updateComposer();
       });
       chip.append(label, remove);
@@ -401,7 +490,7 @@ async function pickAttachments() {
   try {
     const results = await bridge.pickFiles(id);
     const ready = results.filter((item) => item?.ok && item.receiptId);
-    if (ready.length) stagedFiles.set(id, [...(stagedFiles.get(id) ?? []), ...ready]);
+    if (ready.length) saveAttachments(id, [...draftAttachments(id), ...ready]);
     const firstFailure = results.find((item) => item?.ok === false);
     if (firstFailure) state.error = firstFailure.message;
   } catch (error) {
@@ -415,7 +504,8 @@ async function pickAttachments() {
 async function startNewSession() {
   if (newSessionButton.disabled) return;
   const cycle = minimizeCycle;
-  newSessionButton.disabled = true;
+  creatingSession = true;
+  updateComposer();
   try {
     const result = await bridge.newSession(sessionId);
     if (!result?.ok || !result.sessionId) throw new Error(result?.message || '新建会话失败');
@@ -433,7 +523,8 @@ async function startNewSession() {
   } catch (error) {
     setStatus(error.message || '新建会话失败', true);
   } finally {
-    newSessionButton.disabled = false;
+    creatingSession = false;
+    updateComposer();
   }
 }
 
@@ -469,6 +560,7 @@ function renderSessions() {
     const selected = session.id === sessionId;
     row.classList.toggle('is-selected', selected);
     tab.setAttribute('aria-current', String(selected));
+    tab.disabled = !selected && connected === false;
     archive.title = '归档 ' + title;
     archive.setAttribute('aria-label', archive.title);
     archive.disabled = typeof bridge.archiveSession !== 'function' || archivingSessions.has(session.id);
@@ -536,13 +628,17 @@ function closeInteraction() {
 }
 
 function updateInteraction() {
-  interactionOpen.hidden = !pendingInteraction;
+  interactionOpen.hidden = !pendingInteraction || !interactionConnected;
   interactionOpen.textContent = pendingInteraction?.kind === 'approval' ? '处理授权' : '回答问题';
-  if (presentedInteraction && pendingInteraction?.key !== presentedInteraction.key && !interactionSending) {
-    setInteractionStatus('这条请求已处理或暂不可用', true);
-    for (const button of interactionActions.children) button.disabled = true;
+  if (presentedInteraction && !interactionSending) {
+    const matches = pendingInteraction?.key === presentedInteraction.key;
+    if (!interactionConnected) {
+      setInteractionStatus('主界面正在重连，已保留本次填写内容', true);
+    } else if (!matches) setInteractionStatus('这条请求已处理或暂不可用', true);
+    else if (interactionStatus.textContent.startsWith('主界面正在重连')) setInteractionStatus('');
+    for (const button of interactionActions.children) button.disabled = !interactionConnected || !matches;
   }
-  if (interactionAutoOpen === sessionId && pendingInteraction && !interactionDialog.open && !modelPicker.open) {
+  if (interactionConnected && !outcomeDialog.open && interactionAutoOpen === sessionId && pendingInteraction && !interactionDialog.open && !modelPicker.open) {
     interactionAutoOpen = undefined;
     openInteraction();
   }
@@ -554,10 +650,11 @@ async function watchInteraction(epoch) {
   try {
     const result = await bridge.interaction(id);
     if (epoch !== requestEpoch || id !== sessionId) return;
-    pendingInteraction = result?.ok && result.interaction?.sessionId === id ? result.interaction : undefined;
+    interactionConnected = result?.ok === true && result.connected !== false;
+    if (interactionConnected) pendingInteraction = result.interaction?.sessionId === id ? result.interaction : undefined;
   } catch {
     if (epoch !== requestEpoch || id !== sessionId) return;
-    pendingInteraction = undefined;
+    interactionConnected = false;
   }
   updateInteraction();
   if (visible && expanded && epoch === requestEpoch) {
@@ -610,7 +707,7 @@ function renderQuestion(item, index) {
 
 function openInteraction() {
   const target = pendingInteraction;
-  if (!target || target.sessionId !== sessionId || interactionDialog.open || modelPicker.open) return;
+  if (!interactionConnected || !target || target.sessionId !== sessionId || interactionDialog.open || modelPicker.open || outcomeDialog.open) return;
   presentedInteraction = target;
   questionInputs = [];
   setInteractionStatus('');
@@ -635,7 +732,7 @@ function openInteraction() {
 
 async function submitInteraction(approvalDecision = 'allowed-once') {
   const target = presentedInteraction;
-  if (!target || target.key !== pendingInteraction?.key || target.sessionId !== sessionId || interactionSending) return;
+  if (!interactionConnected || !target || target.key !== pendingInteraction?.key || target.sessionId !== sessionId || interactionSending) return;
   let decision;
   if (target.kind === 'approval') {
     decision = { kind: 'approval', value: approvalDecision };
@@ -667,7 +764,7 @@ async function submitInteraction(approvalDecision = 'allowed-once') {
     if (presentedInteraction === target) {
       interactionSending = false;
       setInteractionStatus(error.message || '提交失败，请重试', true);
-      for (const button of interactionActions.children) button.disabled = pendingInteraction?.key !== target.key;
+      updateInteraction();
     }
   }
 }
@@ -831,32 +928,32 @@ async function readImage(query) {
   return 'data:' + result.mediaType + ';base64,' + result.data;
 }
 
-function renderFrameMedia(frame, child) {
+function renderFrameMedia(frame, child, outcome) {
   if (!frame.media?.length) return [];
   const list = node('div', 'frame-media');
-  const session = sessionId;
+  const session = outcome?.sessionId ?? sessionId;
   for (const media of frame.media) {
     list.append(
       media.mediaType
-        ? imageElement(media.name, () => readImage({ session, id: media.id, ...(child ? { child } : {}) }))
+        ? imageElement(media.name, () => readImage({ session, id: media.id, ...(child ? { child } : {}), ...(outcome ? { outcome: outcome.outcomeId } : {}) }))
         : node('span', 'media-file', media.name),
     );
   }
   return [list];
 }
 
-function markdownImage(parent, source, alt) {
+function markdownImage(parent, source, alt, outcome) {
   const name = alt || '图片';
-  const session = sessionId;
+  const session = outcome?.sessionId ?? sessionId;
   const getSource = () => {
     if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(source) || /^https:\/\//i.test(source))
       return source;
-    return readImage({ session, source });
+    return readImage({ session, source, ...(outcome ? { outcome: outcome.outcomeId } : {}) });
   };
   parent.append(imageElement(name, getSource));
 }
 
-function updateFrame(entry, frame) {
+function updateFrame(entry, frame, outcome) {
   const signature = JSON.stringify(frame);
   if (entry.dataset.signature === signature) return;
   entry.dataset.signature = signature;
@@ -886,8 +983,8 @@ function updateFrame(entry, frame) {
     entry.replaceChildren(node('summary', '', '思考 · ' + inlineText(frame.text, 56)), node('p', '', frame.text));
   } else if (frame.kind === 'assistant') {
     const content = node('div', 'markdown');
-    renderCardMarkdown(content, frame.text, markdownImage);
-    entry.replaceChildren(node('span', 'frame-label', 'DeepSeek'), content, ...renderFrameMedia(frame));
+    renderCardMarkdown(content, frame.text, (parent, source, alt) => markdownImage(parent, source, alt, outcome));
+    entry.replaceChildren(node('span', 'frame-label', 'DeepSeek'), content, ...renderFrameMedia(frame, undefined, outcome));
   } else if (frame.kind === 'question') {
     entry.classList.add('question');
     entry.replaceChildren(node('span', 'frame-label', '问'), node('p', '', frame.text));
@@ -952,6 +1049,10 @@ function applySnapshot(snapshot) {
   phase = snapshot.phase;
   const state = submission(sessionId);
   state.observed = new Map(snapshot.submissions || []);
+  const retry = state.retry;
+  if (!state.sending && retry && ['started', 'queued'].includes(state.observed.get(retry.requestId))) {
+    acceptSubmission(sessionId, state, retry.requestId, retry.original);
+  }
   for (const id of state.queued) {
     const outcome = state.observed.get(id);
     if (outcome === 'started' || outcome === 'discarded') state.queued.delete(id);
@@ -971,6 +1072,7 @@ async function refreshSessions(epoch) {
   try {
     const result = await bridge.sessions(sessionId || undefined, selectionRevision);
     if (epoch !== requestEpoch) return;
+    const connectionChanged = connected !== Boolean(result.connected);
     connected = Boolean(result.connected);
     selectionRevision = Number.isFinite(result.selectionRevision) ? result.selectionRevision : undefined;
     const next = result.sessions ?? [];
@@ -978,7 +1080,7 @@ async function refreshSessions(epoch) {
     if (desktopId && !next.some((item) => item.id === desktopId)) {
       next.unshift({ id: desktopId, lastUser: result.sessionTitle || '', phase: 'idle' });
     }
-    if (JSON.stringify(next) !== JSON.stringify(sessions)) {
+    if (connectionChanged || JSON.stringify(next) !== JSON.stringify(sessions)) {
       sessions = next;
       renderSessions();
     }
@@ -991,15 +1093,17 @@ async function refreshSessions(epoch) {
     if (epoch === requestEpoch && sessionId) {
       if (watchingSessionEpoch !== epoch) {
         watchingSessionEpoch = epoch;
-        void watchSession(epoch, sessionId, revision < 0 || pendingOutcomeReview?.sessionId === sessionId, -1);
+        void watchSession(epoch, sessionId, revision < 0, -1);
         void watchInteraction(epoch);
       }
       void refreshCurrentModel(sessionId);
     }
   } catch {
-    if (epoch === requestEpoch && !sessionId) {
-      showEmpty('正在重连 DeepSeek Harness…');
-      setStatus('连接中断，正在重试', true);
+    if (epoch === requestEpoch) {
+      connected = false;
+      renderSessions();
+      updateComposer();
+      if (!sessionId) showEmpty('正在重连 DeepSeek Harness…');
     }
   } finally {
     if (epoch === requestEpoch && visible) {
@@ -1018,17 +1122,19 @@ async function watchSession(epoch, id, readHistory, since = revision) {
     }
     reading = false;
     applySnapshot(next);
-    if (visible && expanded && Array.isArray(next.unreadCompletions)) {
-      const ids = next.unreadCompletions.filter((key) => !seenOutcomes.has(key));
-      if (ids.length) void markOutcomesRead({ sessionId: id, outcomeIds: ids }, ids);
-    }
-    if (readHistory) {
-      transcript.scrollTop = transcript.scrollHeight;
-      if (pendingOutcomeReview?.sessionId === id) {
-        void acknowledgeOutcome(pendingOutcomeReview);
-        pendingOutcomeReview = undefined;
+    displayedCompletions = Array.isArray(next.unreadReplies) ? next.unreadReplies : [];
+    if (submission(id).verifyFiles) void verifyAttachments(id);
+    if (readHistory) transcript.scrollTop = transcript.scrollHeight;
+    if (pendingSubagentSession === id) {
+      const group = messages.querySelector('details.subagents');
+      if (group) {
+        pendingSubagentSession = undefined;
+        group.open = true;
+        group.scrollIntoView({ block: 'nearest' });
+        group.querySelector('summary')?.focus({ preventScroll: true });
       }
     }
+    requestAnimationFrame(reviewVisibleCompletions);
     if (visible) pollTimer = setTimeout(() => void watchSession(epoch, id, false), 60);
   } catch {
     if (epoch !== requestEpoch) return;
@@ -1057,10 +1163,34 @@ function taskPhase(task) {
   return phases[task.phase] || '处理中';
 }
 
+function isFollowedRun(task) {
+  if (followedRun?.sessionId !== task.sessionId) return false;
+  if (followedRun.runId === undefined) return true;
+  if (task.runId !== undefined) return task.runId === followedRun.runId;
+  return Boolean(followedRun.startedAt && followedRun.startedAt === task.startedAt);
+}
+
+function followedProgress(tasks, recent, now) {
+  if (!followedRun || !currentProgress) return undefined;
+  const active = tasks.find(isFollowedRun);
+  if (active) {
+    followedRun.runId ??= active.runId;
+    followedRun.startedAt ||= active.startedAt || 0;
+    return active;
+  }
+  const result = recent.find((task) => isFollowedRun(task) &&
+    (task.phase === 'done' || task.phase === 'error') && now - task.finishedAt < 18_000 &&
+    (task.runId !== undefined && followedRun.runId !== undefined ||
+      task.finishedAt >= (followedRun.startedAt || followedRun.followedAt)));
+  if (!result && !disconnectedAt) followedRun = undefined;
+  return result;
+}
+
 function progressTasks(now) {
   const last = currentProgress?.task;
   const tasks = currentProgress?.tasks ?? (last && !last.finishedAt ? [last] : []);
-  const recent = (currentProgress?.recent ?? (last?.finishedAt ? [last] : [])).filter(
+  const latestResults = currentProgress?.recent ?? (last?.finishedAt ? [last] : []);
+  const recent = latestResults.filter(
     (task) => now - task.finishedAt < 18_000 && (task.phase !== 'error' || !seenOutcomes.has(taskKey(task))),
   );
   const unread = (currentProgress?.unread ?? currentProgress?.failures ?? []).filter(
@@ -1069,7 +1199,7 @@ function progressTasks(now) {
   const preferred = tasks.find((task) => task.sessionId === currentProgress?.preferredSessionId);
   const mirrors = currentProgress && Object.hasOwn(currentProgress, 'currentSession');
   const task = mirrors ? currentProgress.currentSession : (preferred ?? tasks[0] ?? recent[0] ?? unread[0] ?? null);
-  return { task, tasks, recent, unread };
+  return { task: followedProgress(tasks, latestResults, now) ?? task, tasks, unread };
 }
 
 function hasUnreadOutcome(task) {
@@ -1097,23 +1227,80 @@ async function markOutcomesRead(body, ids) {
   if (visible && !expanded) renderProgress();
 }
 
+function reviewVisibleCompletions() {
+  if (!visible || !expanded || document.hidden || reading || !sessionId || outcomeReviewOnly || !displayedCompletions.length) return;
+  const view = transcript.getBoundingClientRect();
+  const ids = displayedCompletions.flatMap(([outcomeId, replyId]) => {
+    if (typeof replyId !== 'string' || seenOutcomes.has(outcomeId)) return [];
+    const reply = messages.querySelector('[data-frame="' + CSS.escape(replyId) + '"]')?.getBoundingClientRect();
+    return reply && reply.height > 0 && reply.bottom > view.top && reply.bottom <= view.bottom + 2 ? [outcomeId] : [];
+  });
+  if (ids.length) void markOutcomesRead({ sessionId, outcomeIds: ids }, ids);
+}
+
+async function showOutcome(task) {
+  const serial = ++outcomeReadSerial;
+  outcomeTitle.textContent = task.phase === 'error' ? '失败回合' : '回合结果';
+  outcomeContent.replaceChildren(node('p', 'empty', '正在读取这一轮的结果…'));
+  outcomeDialog.showModal();
+  try {
+    const result = await bridge.outcome(task.sessionId, task.outcomeId);
+    if (serial !== outcomeReadSerial || !outcomeDialog.open) return;
+    if (!result?.ok || !Array.isArray(result.frames)) throw new Error(result?.message || '暂时无法读取这一轮的结果');
+    const replies = result.frames.map((frame) => {
+      const entry = createFrame(frame);
+      updateFrame(entry, frame, task);
+      return entry;
+    });
+    if (result.error) replies.unshift(node('p', 'outcome-error', result.error));
+    if (!replies.length) replies.push(node('p', 'empty', '这一轮已完成，没有生成回复。'));
+    outcomeContent.replaceChildren(...replies);
+    outcomeDialog.scrollTop = 0;
+    requestAnimationFrame(() => {
+      if (visible && expanded && !document.hidden && serial === outcomeReadSerial && outcomeDialog.open &&
+        outcomeContent.getBoundingClientRect().height > 0) void acknowledgeOutcome(task);
+    });
+  } catch (error) {
+    if (serial === outcomeReadSerial && outcomeDialog.open) {
+      outcomeContent.replaceChildren(node('p', 'outcome-error', error.message || '暂时无法读取这一轮的结果'));
+    }
+  }
+}
+
 function taskQuestionCount(task) {
   if (Number.isSafeInteger(task?.waitingQuestions)) return task.waitingQuestions;
   return task?.phase === 'waiting' && !taskApprovals(task).length ? 1 : 0;
 }
 
 function reviewProgressTask(task) {
-  if (!task || disconnectedAt || changingMode || listChanging) return;
+  if (!task || disconnectedAt || currentProgress?.desktopConnected === false || changingMode || listChanging) return;
   interactionAutoOpen = task.sessionId;
   void changeMode(true, task);
+}
+
+async function followProgress(task) {
+  if (disconnectedAt || changingMode || listChanging) return;
+  const current = currentProgress?.tasks?.find((item) => item.sessionId === task.sessionId && item.runId === task.runId);
+  if (!current || !runningPhases.has(current.phase)) return;
+  followedRun = { sessionId: current.sessionId, runId: current.runId, startedAt: current.startedAt, followedAt: Date.now() };
+  renderProgress();
+  await toggleProgressList(false);
+  if (visible && !expanded && !progressUnfollow.hidden) progressUnfollow.focus({ preventScroll: true });
 }
 
 function renderProgressList(tasks) {
   if (!listOpen) return;
   const signature = JSON.stringify([
+    progressListGroup,
+    compactPrivacy,
     Boolean(disconnectedAt),
+    currentProgress?.desktopConnected,
+    currentProgress?.preferredSessionId,
+    followedRun?.sessionId,
+    followedRun?.runId,
     tasks.map((task) => [
       taskKey(task),
+      task.runId,
       task.lastUser,
       task.phase,
       taskQuestionCount(task),
@@ -1125,23 +1312,35 @@ function renderProgressList(tasks) {
   listSignature = signature;
   const focused = document.activeElement?.dataset.progressRow;
   if (!tasks.length) {
-    progressRows.replaceChildren(node('li', 'progress-list-empty', '暂无其他任务'));
+    progressRows.replaceChildren(node('li', 'progress-list-empty', '暂无' + progressGroups[progressListGroup].label));
     return;
   }
   progressRows.replaceChildren(
-    ...tasks.map((task) => {
+    ...tasks.map((task, index) => {
       const row = node('li');
       const taskLine = node('div', 'progress-list-line');
       const open = node('button', 'progress-row-target');
       open.type = 'button';
       open.dataset.progressRow = taskKey(task);
-      const title = node('span', 'progress-row-title', sessionTitle({ id: task.sessionId, lastUser: task.lastUser }));
+      const label = compactPrivacy ? '会话 ' + (index + 1) : sessionTitle({ id: task.sessionId, lastUser: task.lastUser });
+      const title = node('span', 'progress-row-title', label);
       title.title = title.textContent;
       const phase = node('span', 'progress-row-phase', taskPhase(task));
       phase.dataset.phase = task.phase;
+      open.disabled = Boolean(disconnectedAt) || (!task.outcomeId && currentProgress?.desktopConnected === false &&
+        task.sessionId !== currentProgress.preferredSessionId);
       open.append(title, phase);
       open.addEventListener('click', () => void changeMode(true, task));
       taskLine.append(open);
+      if (runningPhases.has(task.phase) && !isFollowedRun(task)) {
+        const follow = node('button', 'progress-row-follow', '关注');
+        follow.type = 'button';
+        follow.disabled = Boolean(disconnectedAt);
+        follow.dataset.progressRow = taskKey(task) + ':follow';
+        follow.setAttribute('aria-label', '关注 ' + title.textContent);
+        follow.addEventListener('click', () => void followProgress(task));
+        taskLine.append(follow);
+      }
       if (hasUnreadOutcome(task)) {
         const clear = node('button', 'progress-row-clear', '清除提醒');
         clear.type = 'button';
@@ -1158,7 +1357,7 @@ function renderProgressList(tasks) {
         const text = node('span', 'progress-row-title', questions + ' 个问题待回答');
         const review = node('button', 'progress-row-review', '回答问题');
         review.type = 'button';
-        review.disabled = Boolean(disconnectedAt);
+        review.disabled = Boolean(disconnectedAt) || currentProgress?.desktopConnected === false;
         review.dataset.progressRow = taskKey(task) + ':question';
         review.setAttribute('aria-label', '回答问题 · ' + title.textContent);
         review.addEventListener('click', () => reviewProgressTask(task));
@@ -1167,7 +1366,7 @@ function renderProgressList(tasks) {
       }
       for (const request of taskApprovals(task)) {
         const approvalLine = node('div', 'progress-list-approval');
-        const label = node('span', 'progress-row-title', request.label || '需要授权');
+        const label = node('span', 'progress-row-title', compactPrivacy ? '需要授权' : request.label || '需要授权');
         label.title = label.textContent;
         const review = node('button', 'progress-row-review', '去 DSH 处理');
         review.type = 'button';
@@ -1189,8 +1388,9 @@ function renderProgressList(tasks) {
 
 function renderProgress() {
   const now = Date.now();
-  const { task, tasks, recent, unread } = progressTasks(now);
+  const { task, tasks, unread } = progressTasks(now);
   displayedProgressTask = task;
+  progressUnfollow.hidden = !followedRun;
   progressCard.dataset.phase = disconnectedAt ? 'offline' : task?.phase || 'idle';
   const phaseText = disconnectedAt ? '正在重连' : task ? taskPhase(task) : progressConnected ? '空闲' : '正在连接';
   if (progressPhase.textContent !== phaseText) progressPhase.textContent = phaseText;
@@ -1198,60 +1398,48 @@ function renderProgress() {
     ? elapsedText((task.finishedAt || disconnectedAt || now) - task.startedAt)
     : '';
   const primaryApprovals = taskApprovals(task);
-  progressReview.hidden = task?.phase !== 'waiting' || primaryApprovals.length > 1 || Boolean(disconnectedAt);
+  const desktopOffline = currentProgress?.desktopConnected === false;
+  progressReview.hidden = task?.phase !== 'waiting' || primaryApprovals.length > 1 || Boolean(disconnectedAt) || desktopOffline;
   progressReview.textContent = primaryApprovals.length ? '处理授权' : '回答问题';
   const hasProgress = task && (runningPhases.has(task.phase) || task.finishedAt);
-  progressTitle.textContent = hasProgress ? sessionTitle({ id: task.sessionId, lastUser: task.lastUser }) : '';
+  progressTitle.textContent = hasProgress && !compactPrivacy ? sessionTitle({ id: task.sessionId, lastUser: task.lastUser }) : '';
   progressTitle.title = progressTitle.textContent;
-  const activeIds = new Set(tasks.map((item) => item.sessionId));
-  const others = [
-    ...tasks,
-    ...recent.filter((item) => item.phase !== 'error' && !activeIds.has(item.sessionId)),
-  ].filter((item) => !task || taskKey(item) !== taskKey(task));
-  const waiting = tasks.filter((item) => taskApprovals(item).length);
-  const approvalCount = waiting.reduce((count, item) => count + taskApprovals(item).length, 0);
-  const hiddenApprovals = waiting.filter((item) => item.sessionId !== task?.sessionId || primaryApprovals.length !== 1);
-  const hiddenQuestions = tasks.filter(
-    (item) => taskQuestionCount(item) && (item.sessionId !== task?.sessionId || primaryApprovals.length),
+  const lists = {
+    background: tasks.filter((item) => item.sessionId !== task?.sessionId && item.phase !== 'waiting'),
+    pending: tasks.filter((item) => item.phase === 'waiting' || taskQuestionCount(item) || taskApprovals(item).length),
+    completed: unread.filter((item) => item.phase === 'done'),
+    failed: unread.filter((item) => item.phase === 'error'),
+  };
+  const pendingCount = lists.pending.reduce(
+    (count, item) => count + Math.max(1, taskQuestionCount(item) + taskApprovals(item).length),
+    0,
   );
-  const questionCount = hiddenQuestions.reduce((count, item) => count + taskQuestionCount(item), 0);
-  const finishedCount = unread.filter((item) => item.phase === 'done').length;
-  const failureCount = unread.filter((item) => item.phase === 'error').length;
-  const cautions = [
-    questionCount ? questionCount + ' 个待回答' : '',
-    hiddenApprovals.length ? approvalCount + ' 条待授权' : '',
-    failureCount ? failureCount + ' 失败' : '',
-    finishedCount ? finishedCount + ' 完成未读' : '',
-  ].filter(Boolean);
-  progressOther.hidden = others.length === 0;
-  progressOther.textContent = others.length ? '另 ' + others.length + ' 项' : '';
-  progressAlerts.hidden = cautions.length === 0;
-  progressAlerts.textContent = cautions.join(' · ');
-  progressAlerts.title = progressAlerts.textContent;
-  progressTask.hidden = !hasProgress && progressOther.hidden && progressAlerts.hidden;
-  renderProgressList([
-    ...new Map(
-      [...hiddenQuestions, ...hiddenApprovals, ...unread, ...others, ...(hasProgress ? [task] : [])].map((item) => [
-        taskKey(item),
-        item,
-      ]),
-    ).values(),
-  ]);
+  for (const [key, group] of Object.entries(progressGroups)) {
+    const count = key === 'pending' ? pendingCount : lists[key].length;
+    group.button.hidden = count === 0;
+    group.button.textContent = count ? group.chip + ' ' + count : '';
+    group.button.title = count ? group.label + ' ' + count : '';
+    group.button.setAttribute('aria-label', group.button.title);
+  }
+  const agents = task?.activeAgents ?? 0;
+  progressSubagents.hidden = !agents;
+  progressSubagents.textContent = agents ? '子代理 ' + agents : '';
+  progressSubagents.title = agents ? agents + ' 个子代理运行中，展开查看' : '';
+  progressTask.hidden = !progressTitle.textContent && !agents && Object.values(progressGroups).every(({ button }) => button.hidden);
+  renderProgressList(lists[progressListGroup]);
   let detail = progressConnected ? '等待新任务' : '连接 DeepSeek Harness';
   if (currentProgress && Object.hasOwn(currentProgress, 'desktopConnected')) {
     detail = currentProgress.desktopConnected ? '主界面未打开会话' : '正在同步主界面';
   }
   if (task) {
-    const agents = task.activeAgents ? task.activeAgents + ' 个子代理运行中' : '';
     if (primaryApprovals.length > 1) detail = primaryApprovals.length + ' 条待授权，点开查看';
     else if (primaryApprovals.length) detail = primaryApprovals[0].label || '需要你确认后继续';
     else if (task.phase === 'waiting') detail = '等待你回答';
-    else if (task.phase === 'thinking') detail = agents || '正在分析任务';
+    else if (task.phase === 'thinking') detail = '正在分析任务';
     else if (task.phase === 'replying') detail = '正在生成回复';
     else if (task.phase === 'working')
       detail =
         task.activeTool ||
-        agents ||
         (task.finishedTools ? '已处理 ' + task.finishedTools + ' 项工具调用' : '正在推进任务');
     else if (task.phase === 'error') detail = '展开查看任务详情';
     else if (task.phase === 'done') detail = '可展开查看结果';
@@ -1259,7 +1447,10 @@ function renderProgress() {
     else detail = '任务已停止';
   }
   if (disconnectedAt) detail = '连接中断，正在重试';
+  else if (desktopOffline) detail = '主界面正在重连';
   else if (progressActionError) detail = progressActionError;
+  progressDetail.hidden = compactPrivacy && !disconnectedAt && !desktopOffline && !progressActionError;
+  if (compactPrivacy && !disconnectedAt && !desktopOffline) detail = progressActionError ? '操作失败' : '';
   progressDetail.textContent = detail;
   progressDetail.title = detail;
 }
@@ -1283,6 +1474,7 @@ async function watchProgress(epoch) {
   } catch {
     if (epoch !== requestEpoch) return;
     disconnectedAt ||= Date.now();
+    progressRevision = -1;
   }
   renderProgress();
   if (visible && !expanded) pollTimer = setTimeout(() => void watchProgress(epoch), delay);
@@ -1292,13 +1484,22 @@ function applyListState(open) {
   listOpen = open;
   progressList.hidden = !open;
   document.body.dataset.progressList = open ? 'open' : 'closed';
-  progressOther.setAttribute('aria-expanded', String(open));
-  progressAlerts.setAttribute('aria-expanded', String(open));
+  for (const [key, group] of Object.entries(progressGroups)) {
+    group.button.setAttribute('aria-expanded', String(open && key === progressListGroup));
+  }
+  progressListHeading.textContent = progressGroups[progressListGroup].label;
   if (!open) listSignature = '';
 }
 
-async function toggleProgressList(open) {
+async function toggleProgressList(open, group = progressListGroup) {
   if (listChanging || expanded || typeof bridge.setProgressList !== 'function') return;
+  if (open) progressListGroup = group;
+  if (open && listOpen) {
+    applyListState(true);
+    renderProgress();
+    progressList.scrollTop = 0;
+    return;
+  }
   listChanging = true;
   const cycle = minimizeCycle;
   try {
@@ -1306,7 +1507,10 @@ async function toggleProgressList(open) {
     if (cycle !== minimizeCycle) return;
     applyListState(actual);
     renderProgress();
-    if (listOpen) document.getElementById('progress-list-close').focus({ preventScroll: true });
+    if (listOpen) {
+      progressList.scrollTop = 0;
+      document.getElementById('progress-list-close').focus({ preventScroll: true });
+    }
   } catch {
     progressActionError = '无法打开任务列表';
     renderProgress();
@@ -1355,12 +1559,18 @@ async function changeMode(next, task) {
       closeModelPicker();
       closeInteraction();
       interactionAutoOpen = undefined;
+      pendingSubagentSession = undefined;
+      outcomeDialog.close();
+      outcomeReviewOnly = false;
     }
-    pendingOutcomeReview = undefined;
     if (expanded) {
       applyListState(false);
-      const target = task ?? displayedProgressTask;
-      if (target?.phase === 'error' && hasUnreadOutcome(target)) pendingOutcomeReview = target;
+      if (task?.outcomeId && typeof bridge.outcome === 'function') {
+        outcomeReviewOnly = true;
+        restart();
+        void showOutcome(task);
+        return;
+      }
       if (task && task.sessionId !== sessionId) {
         restart();
         await requestDesktopSelection(task.sessionId);
@@ -1369,6 +1579,7 @@ async function changeMode(next, task) {
     }
     restart();
   } catch {
+    pendingSubagentSession = undefined;
     if (expanded) setStatus('切换窗口失败', true);
     else {
       progressActionError = '无法展开会话';
@@ -1408,8 +1619,8 @@ function selectSession(id) {
   modelReading = '';
   selectedModel = undefined;
   lastUsedModel = undefined;
-  if (pendingOutcomeReview?.sessionId !== id) pendingOutcomeReview = undefined;
   sessionId = id;
+  displayedCompletions = [];
   revision = -1;
   phase = 'idle';
   reading = Boolean(id);
@@ -1424,12 +1635,9 @@ function selectSession(id) {
 
 function acceptSubmission(id, state, requestId, original) {
   const sent = new Set(state.retry?.receipts);
-  if (sent.size)
-    stagedFiles.set(
-      id,
-      (stagedFiles.get(id) ?? []).filter((file) => !sent.has(file.receiptId)),
-    );
+  if (sent.size) saveAttachments(id, draftAttachments(id).filter((file) => !sent.has(file.receiptId)));
   state.retry = undefined;
+  storeDraftItem('dsh-card-send:' + id, undefined);
   const outcome = state.observed.get(requestId);
   if (!outcome || outcome === 'queued') state.queued.add(requestId);
   if (outcome === 'discarded') state.error = '排队消息已取消';
@@ -1441,9 +1649,9 @@ function acceptSubmission(id, state, requestId, original) {
 
 async function submit(event) {
   event.preventDefault();
-  if (switchingSession) return;
+  if (send.disabled) return;
   const text = draft.value.trim();
-  const receipts = (stagedFiles.get(sessionId) ?? []).map((file) => file.receiptId);
+  const receipts = draftAttachments(sessionId).map((file) => file.receiptId);
   if (
     (!text && !receipts.length) ||
     !sessionId ||
@@ -1458,7 +1666,8 @@ async function submit(event) {
   saveDraft(id, original);
   const same = state.retry?.text === text && JSON.stringify(state.retry.receipts) === JSON.stringify(receipts);
   const requestId = same ? state.retry.requestId : crypto.randomUUID();
-  state.retry = { text, requestId, receipts };
+  state.retry = { text, requestId, receipts, original };
+  storeDraftItem('dsh-card-send:' + id, receipts.length ? state.retry : undefined);
   state.error = undefined;
   state.sending = true;
   updateComposer();
@@ -1466,7 +1675,10 @@ async function submit(event) {
     const result = await bridge.send({ sessionId: id, text, requestId, receipts });
     if (result.ok || ['started', 'queued'].includes(state.observed.get(requestId)))
       acceptSubmission(id, state, requestId, original);
-    else state.error = result.message || '发送失败';
+    else {
+      state.error = result.message || '发送失败';
+      if (result.reason === 'attachment-expired') void verifyAttachments(id);
+    }
   } catch {
     if (['started', 'queued'].includes(state.observed.get(requestId))) acceptSubmission(id, state, requestId, original);
     else state.error = '发送结果未确认，可以重试';
@@ -1491,12 +1703,20 @@ function visibility(state) {
   const next = nativeState ? nativeState.visible : state;
   const newMinimization = next && nativeState && shownMinimizeCycle !== nativeState.minimizeCycle;
   const layoutChanged = next && nativeState && (expanded !== nativeState.expanded || listOpen !== nativeState.listOpen);
-  if (visible === next && !newMinimization && !layoutChanged) return;
+  const privacyChanged = nativeState && compactPrivacy !== (nativeState.compactPrivacy === true);
+  if (nativeState) compactPrivacy = nativeState.compactPrivacy === true;
+  if (visible === next && !newMinimization && !layoutChanged) {
+    if (privacyChanged && visible && !expanded) renderProgress();
+    return;
+  }
   const reopening = next && !visible;
   visible = next;
   if (nativeState) minimizeCycle = nativeState.minimizeCycle;
   if (!visible) {
-    pendingOutcomeReview = undefined;
+    outcomeDialog.close();
+    outcomeReviewOnly = false;
+    pendingSubagentSession = undefined;
+    displayedCompletions = [];
     interactionAutoOpen = undefined;
     closeModelPicker();
     closeInteraction();
@@ -1529,7 +1749,9 @@ sessionsNode.addEventListener('click', (event) => {
   }
   const tab = event.target.closest('[data-session]');
   if (!tab) return;
+  outcomeReviewOnly = false;
   void requestDesktopSelection(tab.dataset.session);
+  requestAnimationFrame(reviewVisibleCompletions);
   tab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 });
 sessionsNode.addEventListener(
@@ -1587,12 +1809,33 @@ draft.addEventListener('keydown', (event) => {
   }
 });
 document.getElementById('open').addEventListener('click', () => openHost());
-document.getElementById('expand').addEventListener('click', () => void changeMode(true));
+document.getElementById('expand').addEventListener('click', () => {
+  const target = followedRun && displayedProgressTask && isFollowedRun(displayedProgressTask) ? displayedProgressTask : undefined;
+  const canOpenTarget = target?.outcomeId || (!disconnectedAt && currentProgress?.desktopConnected !== false);
+  void changeMode(true, canOpenTarget ? target : undefined);
+});
+progressUnfollow.addEventListener('click', () => {
+  followedRun = undefined;
+  renderProgress();
+  document.getElementById('expand').focus({ preventScroll: true });
+});
 document.getElementById('collapse').addEventListener('click', () => void changeMode(false));
 document.getElementById('compact-close').addEventListener('click', () => void bridge.dismiss());
 progressReview.addEventListener('click', () => reviewProgressTask(displayedProgressTask));
-progressOther.addEventListener('click', () => void toggleProgressList(!listOpen));
-progressAlerts.addEventListener('click', () => void toggleProgressList(!listOpen));
+progressSubagents.addEventListener('click', () => {
+  if (!displayedProgressTask || changingMode || listChanging) return;
+  pendingSubagentSession = displayedProgressTask.sessionId;
+  void changeMode(true, displayedProgressTask);
+});
+for (const [key, group] of Object.entries(progressGroups)) {
+  group.button.addEventListener('click', () => void toggleProgressList(!listOpen || progressListGroup !== key, key));
+}
+document.getElementById('outcome-close').addEventListener('click', () => outcomeDialog.close());
+outcomeDialog.addEventListener('close', () => { outcomeReadSerial += 1; });
+transcript.addEventListener('pointerdown', () => { outcomeReviewOnly = false; });
+transcript.addEventListener('wheel', () => { outcomeReviewOnly = false; }, { passive: true });
+transcript.addEventListener('keydown', () => { outcomeReviewOnly = false; });
+transcript.addEventListener('scroll', reviewVisibleCompletions, { passive: true });
 document.getElementById('progress-list-close').addEventListener('click', () => void toggleProgressList(false));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && listOpen) void toggleProgressList(false);

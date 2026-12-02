@@ -1,11 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
 const { createBridge } = require('./main/bridge.js');
 const { createCardWindows } = require('./main/card.js');
+const { createDisplaySettings } = require('./main/display-settings.js');
 const { createReopenShortcut } = require('./main/shortcut.js');
 const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('./host-liveness.js');
 
@@ -27,6 +28,11 @@ app.whenReady().then(() => {
   const shortcut = createReopenShortcut(globalShortcut, app.getPath('userData'), card.toggleVisibility);
   let shortcutTimer;
   let shortcutReceipt;
+  const display = createDisplaySettings(app.getPath('userData'), screen);
+  let pauseTimer;
+  let activityTimer;
+  let activityEpoch = 0;
+  let mode = 'background';
 
   async function request(route, query, body, timeoutMs) {
     if (!bridge.callbackUrl()) throw new Error('会话服务正在启动');
@@ -41,6 +47,41 @@ app.whenReady().then(() => {
     return JSON.parse(result.body);
   }
 
+  async function watchActivity(epoch, since) {
+    if (quitting || epoch !== activityEpoch) return;
+    let revision = -1;
+    let delay = 250;
+    try {
+      const state = await request('card-activity', { since }, undefined, 11_000);
+      if (quitting || epoch !== activityEpoch) return;
+      if (!Number.isSafeInteger(state?.revision) || typeof state.running !== 'boolean' || typeof state.pending !== 'boolean') {
+        throw new Error('invalid activity snapshot');
+      }
+      revision = state.revision;
+      card.setActivity(state);
+    } catch {
+      delay = 1200;
+    }
+    if (!quitting && epoch === activityEpoch) activityTimer = setTimeout(() => void watchActivity(epoch, revision), delay);
+  }
+
+  function applyDisplaySettings() {
+    clearTimeout(pauseTimer);
+    const current = display.state();
+    const watchedMode = current.pauseUntil ? 'background' : current.mode;
+    if (mode !== watchedMode) {
+      mode = watchedMode;
+      activityEpoch += 1;
+      clearTimeout(activityTimer);
+      card.setActivity({ running: false, pending: false });
+      if (mode !== 'background') void watchActivity(activityEpoch, -1);
+    }
+    card.setDisplaySettings(current);
+    if (current.pauseUntil) {
+      pauseTimer = setTimeout(applyDisplaySettings, Math.max(1, current.pauseUntil - Date.now()));
+    }
+  }
+
   async function syncShortcut() {
     if (quitting) return;
     let delay = 0;
@@ -48,12 +89,17 @@ app.whenReady().then(() => {
       const result = await request(
         'card-shortcut-sync',
         undefined,
-        { settings: shortcut.state(), receipt: shortcutReceipt },
+        {
+          settings: { ...shortcut.state(), display: display.state(), displays: display.displays() },
+          receipt: shortcutReceipt,
+        },
         15_000,
       );
       const command = result?.command;
       if (!quitting && command && command.expiresAt > Date.now() && command.id !== shortcutReceipt?.id) {
-        shortcutReceipt = { id: command.id, ...shortcut.change(command.accelerator) };
+        const result = command.display ? display.change(command.display) : shortcut.change(command.accelerator);
+        shortcutReceipt = { id: command.id, ...result };
+        if (command.display && result.ok) applyDisplaySettings();
       }
     } catch {
       delay = 1000;
@@ -72,6 +118,8 @@ app.whenReady().then(() => {
     request('card-sessions', { ...(focus ? { focus } : {}), ...(Number.isFinite(selection) ? { selection } : {}) }),
   );
   handle('dsh-card:select-session', (sessionId) => request('card-select-session', undefined, { sessionId }, 8000));
+  handle('dsh-card:outcome', (session, outcome) => request('card-outcome', { session, outcome }, undefined, 22_000));
+  handle('dsh-card:check-files', (body) => request('card-check-files', undefined, body));
   handle('dsh-card:history', (session) => request('card-history', { session }));
   handle('dsh-card:subagent', (session, child) => request('card-subagent', { session, child }));
   handle('dsh-card:state', (session, since) => request('card-state', { session, since }));
@@ -175,7 +223,11 @@ app.whenReady().then(() => {
       if (!state || typeof state !== 'object') return;
       const background = state.minimized === true || state.hidden === true || state.unfocused === true;
       console.log('[DSH card] background=' + background + ' fullscreen=' + Boolean(state.fullscreen));
-      card.setDesktopState(background, state.fullscreen === true);
+      const point = state.fullscreenPoint;
+      const fullscreenDisplay = state.fullscreen === true && Number.isFinite(point?.x) && Number.isFinite(point?.y)
+        ? screen.getDisplayNearestPoint(screen.screenToDipPoint(point)).id
+        : undefined;
+      card.setDesktopState(background, state.fullscreen === true, fullscreenDisplay);
     });
     watcher.stderr.on('data', (chunk) => console.error('[DSH 会话浮窗] 窗口检测：' + String(chunk).trim()));
     watcher.on('error', (error) => console.error('[DSH 会话浮窗] 窗口检测启动失败：' + error.message));
@@ -185,6 +237,7 @@ app.whenReady().then(() => {
       if (!quitting) restart = setTimeout(watchDesktop, 2500);
     });
   }
+  applyDisplaySettings();
   watchDesktop();
   void syncShortcut();
 
@@ -196,6 +249,8 @@ app.whenReady().then(() => {
     clearInterval(liveness);
     clearTimeout(restart);
     clearTimeout(shortcutTimer);
+    clearTimeout(activityTimer);
+    clearTimeout(pauseTimer);
     shortcut.dispose();
     watcher?.kill();
     card.destroy();

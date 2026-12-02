@@ -26,16 +26,17 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 
 - **Progress chip in the background**: when DSH is minimized, in the tray, or another app is in focus, a compact card stays in the **bottom-left corner** by default (working / elapsed / current task summary / expand / close). The bottom-right is left for `dsh-pet`, so both can be installed without covering each other.
 - **Show/hide shortcut**: toggle the overlay even while the main DSH window is open. Default **Ctrl+Alt+Shift+D**, configurable or disabled in *Settings → Session overlay*.
-- **Background question alerts**: when another session is waiting for your answer, the chip shows the number of pending questions; open the list and answer the right session directly.
+- **Task counters**: the chip separates background runs, pending actions, unread completions, and failures. Select a counter to see its list.
 - **Expanded panel** (about 880×460 by default, minimum 620×340, draggable and resizable; the chip and the panel each remember their own size):
   - Process frames: `thinking · …`, analysis/reply, writes (file-writing actions), `tool call · tool name · what it does`, approval requests, subagents;
   - **Question prompt**: when DSH asks via `ask_user_question` / `request_user_input`, an accented `question · content (options…)` row appears and the phase switches to "waiting" — you know what it is waiting for without switching back to the main window;
   - Real-time updates through long polling (`/dsh-session-overlay-7340/card-state`, up to 15s hold);
   - The overlay follows the session currently shown in the main window. Switch sessions in either window and the other follows. You can also archive a session from the overlay, and expand a subagent to see its recent tool calls and results.
 - **Chat and attachments**: start a new session from the overlay, send text, images and files; past images can be opened in a preview. Enter sends, Shift+Enter inserts a newline.
-- **Unread result reminders**: completion and failure notices survive a DSH restart. Viewing a conversation in the main window or loading it in the expanded overlay clears its unread completions.
+- **Unread result reminders**: completion and failure notices survive a DSH restart. Unread completions clear when you reach the latest reply in the main window or in the expanded overlay.
 - **Fully interactive**: drag the title bar to move, drag window edges to resize. An early version tried click-through, but it conflicts with drag/resize (once the pointer leaves, no events arrive and resizing only moves a few pixels), so it was removed — the overlay now always receives mouse input.
-- **Auto-hide in fullscreen**: when the foreground window fills the display (games / video / fullscreen apps), the overlay hides and comes back when you leave fullscreen.
+- **Pause and automatic display**: pause automatic display for 30 minutes or resume it in *Settings → Session overlay*. With DSH in the background, the overlay can show automatically, only during an active task, or only when a question or approval is pending.
+- **Monitors and privacy**: pin the overlay to a display. Fullscreen hides the overlay only on its own monitor. Compact privacy shows the stage, elapsed time, and counts and keeps conversation details in the expanded panel.
 - **Pending work**: answer questions from the overlay, or choose "allow once" / "deny" for the tool approval DSH is showing.
 - **Task and model**: stop the running turn of the current session, or adjust the current model's thinking effort.
 

@@ -25,9 +25,11 @@ export type FrameMedia = { id: string; name: string; mediaType?: ImageType; atta
 type Upload = { sessionId: string; data: AsyncIterable<Uint8Array>; signal?: AbortSignal; name: string };
 export type CardMediaServices = {
   fileUploads?: {
+    resolve?(agent: { session: unknown }, receiptId: string): unknown;
     uploadStream(input: Upload): Promise<{ receiptId: string }>;
     uploadImageStream(input: Upload & { mediaType: ImageType }): Promise<{ receiptId: string }>;
   };
+  liveAgent?(sessionId: string): { session: unknown } | undefined;
   fs?: {
     resolve(path: string, options: { signal: AbortSignal }): Promise<unknown>;
     readBytes(target: unknown, signal: AbortSignal, maxBytes: number): Promise<Uint8Array>;

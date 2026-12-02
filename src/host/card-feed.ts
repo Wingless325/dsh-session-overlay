@@ -16,7 +16,7 @@ type SubmissionState = 'queued' | 'started' | 'discarded';
 
 export type CardSessionInfo = { id: string; phase: CardPhase; updatedAt: number; lastUser: string };
 
-type CardEvent = { type: string; seq?: number; time?: number; data?: Record<string, unknown>; local?: boolean };
+export type CardEvent = { type: string; seq?: number; time?: number; data?: Record<string, unknown>; local?: boolean };
 const DISPLAY_LIMIT = 32_000;
 const EVENT_LIMIT = 500;
 const FRAME_LIMIT = 240;
@@ -122,6 +122,7 @@ function reduceEvents(events: readonly CardEvent[]) {
   let lastUser = '';
   let startedAt = 0;
   let turnSeq: number | undefined;
+  let replyId: string | undefined;
   let finishedAt = 0;
   let finishedTools = 0;
   const approvals = new Map<string, CardApproval>();
@@ -146,6 +147,7 @@ function reduceEvents(events: readonly CardEvent[]) {
         pendingTools.clear();
         startedAt = event.time ?? 0;
         turnSeq = event.seq;
+        replyId = undefined;
         finishedAt = 0;
         finishedTools = 0;
         phase = 'thinking';
@@ -171,6 +173,7 @@ function reduceEvents(events: readonly CardEvent[]) {
         if (!startedAt || finishedAt) {
           startedAt = event.time ?? 0;
           turnSeq = event.seq;
+          replyId = undefined;
           finishedAt = 0;
           finishedTools = 0;
         }
@@ -179,7 +182,8 @@ function reduceEvents(events: readonly CardEvent[]) {
       }
       case 'assistant/message': {
         push('reasoning', messageText(data.message, 'reasoning'));
-        push('assistant', messageText(data.message, 'text'), data.message);
+        const reply = push('assistant', messageText(data.message, 'text'), data.message);
+        if (frames[frames.length - 1]?.id === reply.id) replyId = event.seq === undefined ? undefined : reply.id;
         phase = 'working';
         break;
       }
@@ -284,11 +288,64 @@ function reduceEvents(events: readonly CardEvent[]) {
     subagentLabels,
     startedAt,
     turnSeq,
+    replyId,
     finishedAt,
     finishedTools,
     waitingQuestions: Array.from(pendingTools.values()).filter((frame) => frame.kind === 'question').length,
     activeTool: Array.from(pendingTools.values()).pop()?.text,
   };
+}
+
+async function readResult(
+  outcome: { outcomeId: string; sessionId: string; terminalSeq?: number; startedAt: number; finishedAt: number; phase: CardPhase },
+  load: (options: { throughSeq?: number; beforeSeq?: number }) => Promise<{ events: CardEvent[]; hasMore?: boolean }>,
+) {
+  const token = outcome.outcomeId.slice(outcome.sessionId.length + 1);
+  const startSeq = /^turn-\d+$/.test(token) ? Number(token.slice(5)) : undefined;
+  const throughSeq = outcome.terminalSeq;
+  let beforeSeq: number | undefined;
+  let terminal: CardEvent | undefined;
+  let events: CardEvent[] = [];
+  for (let page = 0; page < 10; page += 1) {
+    const { events: records, hasMore } = await load({ throughSeq, beforeSeq });
+    const first = records[0]?.seq;
+    if (first === undefined || (beforeSeq !== undefined && first >= beforeSeq)) break;
+    beforeSeq = first;
+    if (!terminal) {
+      for (let index = records.length - 1; index >= 0; index -= 1) {
+        const event = records[index];
+        const terminalEvent = event.type === 'turn/end' || (outcome.phase === 'error' && event.type === 'agent/error');
+        if (terminalEvent && (throughSeq === undefined ? event.time === outcome.finishedAt : event.seq === throughSeq)) {
+          terminal = event;
+          events = records.slice(0, index + 1);
+          break;
+        }
+      }
+    } else events = [...records, ...events];
+    if (terminal) {
+      const turn = events.findIndex((event) => (
+        startSeq !== undefined ? event.seq === startSeq :
+          (event.type === 'turn/start' || event.type === 'user/message') && event.time === outcome.startedAt
+      ));
+      if (turn >= 0) {
+        const scoped = events.slice(turn);
+        if (scoped.slice(1, -1).some((event) => event.type === 'turn/start')) return undefined;
+        const frames = reduceEvents(scoped).frames.filter((frame) => frame.kind === 'assistant');
+        const reason = terminal.data?.reason as { kind?: string; error?: { message?: string } | string; message?: string } | undefined;
+        const error = terminal.data?.error ?? reason?.error ?? reason?.message;
+        const message = typeof error === 'string' ? error : (error as { message?: unknown } | undefined)?.message;
+        return {
+          frames,
+          error: outcome.phase === 'error' ? (
+            typeof message === 'string' && message.trim() ? message.slice(0, DISPLAY_LIMIT) :
+              reason?.kind === 'max-tokens' ? '达到输出上限' : '这一轮运行出错，DSH 没有提供具体错误。'
+          ) : '',
+        };
+      }
+    }
+    if (!hasMore || (startSeq !== undefined && first <= startSeq)) break;
+  }
+  return undefined;
 }
 
 export function createCardFeed({
@@ -315,8 +372,13 @@ export function createCardFeed({
   };
   const cards = new Map<string, Card>();
   const createdSessions = new Set<string>();
-  type Outcome = ReturnType<typeof progressOf> & { outcomeId: string };
+  type Outcome = ReturnType<typeof progressOf> & {
+    outcomeId: string;
+    terminalSeq?: number;
+    replyId?: string;
+  };
   const outcomes = new Map<string, Outcome>();
+  const results = new Map<string, { frames: CardFrame[]; error: string }>();
   const unread = new Set<string>();
   if (outcomePath) {
     try {
@@ -489,6 +551,7 @@ export function createCardFeed({
     return {
       sessionId,
       phase: delegated ? ('working' as const) : phase,
+      runId: !active || delegated || !view.finishedAt ? view.turnSeq : undefined,
       updatedAt: card.updatedAt,
       startedAt: delegated
         ? Math.min(...activeAgents.map((item) => item.startedAt))
@@ -509,16 +572,20 @@ export function createCardFeed({
     return Array.from(cards, ([sessionId, card]) => progressOf(sessionId, card));
   }
 
-  function recordOutcome(sessionId: string, card: Card): void {
-    const { phase, finishedAt, startedAt, turnSeq } = card.view;
+  function recordOutcome(sessionId: string, card: Card, terminalSeq?: number): void {
+    const { phase, finishedAt, startedAt, turnSeq, replyId } = card.view;
     if (!finishedAt || !['idle', 'done', 'error'].includes(phase)) return;
     const key = sessionId + ':' + (turnSeq === undefined ? 'time-' + (startedAt || finishedAt) : 'turn-' + turnSeq);
     if (outcomes.get(key)?.phase === 'error' && phase === 'idle') return;
     const first = !outcomes.has(key);
+    results.delete(key);
     outcomes.delete(key);
     outcomes.set(key, {
       ...progressOf(sessionId, card),
       outcomeId: key,
+      runId: turnSeq,
+      terminalSeq,
+      replyId,
       phase,
       startedAt,
       finishedAt,
@@ -531,6 +598,7 @@ export function createCardFeed({
       const oldest = [...outcomes.keys()].find((item) => !unread.has(item)) ?? outcomes.keys().next().value;
       if (oldest) {
         outcomes.delete(oldest);
+        results.delete(oldest);
         changedUnread = unread.delete(oldest) || changedUnread;
       }
     }
@@ -573,6 +641,13 @@ export function createCardFeed({
       unreadCompletions: unreadOutcomes()
         .filter((item) => item.sessionId === id && item.phase === 'done')
         .map((item) => item.outcomeId),
+      unreadReplies: unreadOutcomes().flatMap((item) => {
+        if (item.sessionId !== id || item.phase !== 'done') return [];
+        const latest = card?.view;
+        const sameTurn = latest?.finishedAt === item.finishedAt && latest.phase === 'done';
+        const reply = item.replyId ?? (sameTurn ? latest.replyId : undefined);
+        return reply ? [[item.outcomeId, reply]] : [];
+      }),
       submissions: card
         ? [
             ...Array.from(card.view.submissions.entries()).slice(-60),
@@ -647,7 +722,7 @@ export function createCardFeed({
           card.updatedAt = Date.now();
           if (['assistant/message', 'turn/end', 'agent/error'].includes(event.type)) card.stream = undefined;
           update(card, [{ ...event, local, time: event.time ?? card.updatedAt }]);
-          if (event.type === 'turn/end' || event.type === 'agent/error') recordOutcome(id, card);
+          if (event.type === 'turn/end' || event.type === 'agent/error') recordOutcome(id, card, event.seq);
         } catch (error) {
           log.warn('[DSH 会话浮窗] 读取会话事件失败：' + String(error));
         }
@@ -762,6 +837,28 @@ export function createCardFeed({
     },
     progress,
     outcomes: () => Array.from(outcomes.values()),
+    result(sessionId: string, outcomeId: string) {
+      return outcomes.get(outcomeId)?.sessionId === sessionId ? results.get(outcomeId) : undefined;
+    },
+    async loadResult(
+      sessionId: string,
+      outcomeId: string,
+      load: (options: { throughSeq?: number; beforeSeq?: number }) => Promise<{
+        events: CardEvent[];
+        hasMore?: boolean;
+      }>,
+    ) {
+      const outcome = outcomes.get(outcomeId);
+      if (outcome?.sessionId !== sessionId) return undefined;
+      const cached = results.get(outcomeId);
+      if (cached) return { ...cached, frames: visibleFrames(cached.frames) };
+      const result = await readResult(outcome, load);
+      if (result && outcomes.get(outcomeId) === outcome) {
+        results.set(outcomeId, result);
+        if (results.size > 6) results.delete(results.keys().next().value as string);
+      }
+      return result && { ...result, frames: visibleFrames(result.frames) };
+    },
     unreadOutcomes,
     readCompletions,
     readOutcome(sessionId: string, outcomeId: string): boolean {

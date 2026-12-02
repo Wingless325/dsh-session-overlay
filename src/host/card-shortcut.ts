@@ -1,19 +1,35 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
-import { normalizeShortcut, type ShortcutState } from '../shared/card-shortcut.ts';
+import {
+  isDisplayId,
+  isDisplayMode,
+  normalizeShortcut,
+  type DisplayChange,
+  type OverlayChange,
+  type OverlaySettings,
+} from '../shared/card-shortcut.ts';
 import type { HostContext } from './plugin/context.ts';
 import { readBody, sendJson } from './http.ts';
 
 const SETTINGS_PATH = ROUTE_SEGMENT + '/shortcut-settings';
 const POLL_MS = 12_000;
 const COMMAND_MS = 7_000;
-type Command = { id: string; accelerator: string | null; expiresAt: number };
-type Fault = 'busy' | 'unavailable' | 'conflict' | 'save';
-type Result = { ok: true; settings: ShortcutState } | { ok: false; reason: Fault; settings?: ShortcutState };
+type Command = OverlayChange & { id: string; expiresAt: number };
+type Fault = 'busy' | 'unavailable' | 'conflict' | 'save' | 'invalid';
+type Result = { ok: true; settings: OverlaySettings } | { ok: false; reason: Fault; settings?: OverlaySettings };
+
+function displayChange(raw: unknown): DisplayChange | undefined {
+  if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 1) return;
+  const value = raw as Record<string, unknown>;
+  if (isDisplayMode(value.mode)) return { mode: value.mode };
+  if (typeof value.paused === 'boolean') return { paused: value.paused };
+  if (value.displayId === null || isDisplayId(value.displayId)) return { displayId: value.displayId };
+  if (typeof value.privacy === 'boolean') return { privacy: value.privacy };
+}
 
 export function createCardShortcut(ctx: HostContext) {
-  let settings: ShortcutState | undefined;
+  let settings: OverlaySettings | undefined;
   let reportedAt = 0;
   let pending: { command: Command; finish: (result: Result) => void } | undefined;
   const pollers = new Set<() => void>();
@@ -23,10 +39,10 @@ export function createCardShortcut(ctx: HostContext) {
   };
   const current = () => (Date.now() - reportedAt <= POLL_MS * 2 ? settings : undefined);
 
-  function change(accelerator: string | null): Promise<Result> {
+  function change(update: OverlayChange): Promise<Result> {
     if (pending) return Promise.resolve({ ok: false, reason: 'busy', settings });
     if (!current()) return Promise.resolve({ ok: false, reason: 'unavailable' });
-    const command = { id: randomUUID(), accelerator, expiresAt: Date.now() + COMMAND_MS };
+    const command = { ...update, id: randomUUID(), expiresAt: Date.now() + COMMAND_MS };
     return new Promise((resolve) => {
       const timer = setTimeout(() => finish({ ok: false, reason: 'unavailable', settings }), COMMAND_MS);
       function finish(result: Result) {
@@ -66,12 +82,14 @@ export function createCardShortcut(ctx: HostContext) {
         }
         try {
           const body = JSON.parse(await readBody(req));
+          const display = displayChange(body?.display);
           const accelerator = normalizeShortcut(body?.accelerator);
-          if (accelerator === undefined) {
+          const update = display ? { display } : accelerator === undefined ? undefined : { accelerator };
+          if (!update) {
             sendJson(res, 400, { ok: false, reason: 'invalid' }, headers);
             return;
           }
-          sendJson(res, 200, await change(accelerator), headers);
+          sendJson(res, 200, await change(update), headers);
         } catch {
           if (!res.destroyed && !res.writableEnded) sendJson(res, 400, { ok: false, reason: 'invalid' }, headers);
         }
@@ -82,7 +100,7 @@ export function createCardShortcut(ctx: HostContext) {
       pending?.finish({ ok: false, reason: 'unavailable' });
       wake();
     };
-  }, 'DSH 浮窗快捷键设置');
+  }, 'DSH 会话浮窗设置');
 
   return {
     async sync(raw: string | undefined) {
@@ -90,13 +108,34 @@ export function createCardShortcut(ctx: HostContext) {
       const accelerator = normalizeShortcut(report?.settings?.accelerator);
       const defaultAccelerator = normalizeShortcut(report?.settings?.defaultAccelerator);
       if (accelerator === undefined || !defaultAccelerator || typeof report.settings.active !== 'boolean') return {};
-      settings = { accelerator, defaultAccelerator, active: report.settings.active };
+      const display = report.settings.display;
+      const monitors = Array.isArray(report.settings.displays) ? report.settings.displays : [];
+      settings = {
+        accelerator,
+        defaultAccelerator,
+        active: report.settings.active,
+        display: {
+          mode: isDisplayMode(display?.mode) ? display.mode : 'background',
+          pauseUntil: Number.isSafeInteger(display?.pauseUntil) && display.pauseUntil > Date.now() ? display.pauseUntil : null,
+          displayId: isDisplayId(display?.displayId) ? display.displayId : null,
+          privacy: display?.privacy === true,
+        },
+        displays: monitors.slice(0, 24).flatMap((monitor: { id?: unknown; label?: unknown; primary?: unknown } | null) =>
+          monitor && isDisplayId(monitor.id) && typeof monitor.label === 'string'
+            ? [{ id: monitor.id, label: monitor.label.slice(0, 100), primary: monitor.primary === true }]
+            : [],
+        ),
+      };
       reportedAt = Date.now();
       if (pending && report.receipt?.id === pending.command.id) {
         pending.finish(
           report.receipt.ok === true
             ? { ok: true, settings }
-            : { ok: false, reason: report.receipt.reason === 'save' ? 'save' : 'conflict', settings },
+            : {
+                ok: false,
+                reason: report.receipt.reason === 'save' || report.receipt.reason === 'invalid' ? report.receipt.reason : 'conflict',
+                settings,
+              },
         );
       }
       if (!pending)

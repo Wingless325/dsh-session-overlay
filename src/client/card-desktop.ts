@@ -122,6 +122,24 @@ function apply(ctx: ClientContext): void {
     let unsubscribeApproval: (() => void) | undefined;
     let lastSent: string | undefined;
 
+    function viewingLatestReply(): boolean {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+      const selector = '[data-conversation-scroll] [data-chat-following-tail] [data-chat-flow]';
+      for (const flow of document.querySelectorAll<HTMLElement>(selector)) {
+        const scroller = flow.closest<HTMLElement>('[data-conversation-scroll]');
+        if (!scroller?.getClientRects().length) continue;
+        const replies = flow.querySelectorAll<HTMLElement>(
+          '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]):not([data-turn-process-hidden]):not([hidden]):not([hidden] *)',
+        );
+        const latest = Array.from(replies).reverse().find((item) => item.getClientRects().length > 0);
+        if (!latest) continue;
+        const viewport = scroller.getBoundingClientRect();
+        const reply = latest.getBoundingClientRect();
+        if (reply.height > 0 && reply.bottom > viewport.top && reply.bottom <= viewport.bottom + 2) return true;
+      }
+      return false;
+    }
+
     function activeSession(): { sessionId: string | null; sessionTitle: string; viewing: boolean } {
       const rows = ctx.sessions.list.getSnapshot().byId;
       const selected = ctx.uiWorkspace.selection?.getSnapshot();
@@ -135,9 +153,7 @@ function apply(ctx: ClientContext): void {
       return {
         sessionId,
         sessionTitle: row?.title || (row?.blank ? '新会话' : (row?.displayTitle ?? '')),
-        viewing: Boolean(
-          sessionId && !selected?.subagentAddress && document.visibilityState === 'visible' && document.hasFocus(),
-        ),
+        viewing: Boolean(sessionId && !selected?.subagentAddress && viewingLatestReply()),
       };
     }
 
@@ -201,7 +217,8 @@ function apply(ctx: ClientContext): void {
           body: JSON.stringify({
             sessionId: selection.sessionId,
             sessionTitle: selection.sessionTitle,
-            viewedAt: selection.viewing ? Date.now() : undefined,
+            // Give the native timeline time to commit a just-completed turn before acknowledging it.
+            viewedAt: selection.viewing ? Date.now() - 1500 : undefined,
             ack,
             receipt,
             interactions: interactions(),
@@ -260,6 +277,7 @@ function apply(ctx: ClientContext): void {
     window.addEventListener('focus', wake);
     window.addEventListener('blur', wake);
     document.addEventListener('visibilitychange', wake);
+    document.addEventListener('scroll', publish, true);
     wake();
     reschedule();
     return () => {
@@ -272,6 +290,7 @@ function apply(ctx: ClientContext): void {
       window.removeEventListener('focus', wake);
       window.removeEventListener('blur', wake);
       document.removeEventListener('visibilitychange', wake);
+      document.removeEventListener('scroll', publish, true);
     };
   }, 'DSH 会话浮窗导航');
 }
