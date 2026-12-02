@@ -1,5 +1,7 @@
 # dsh-session-overlay
 
+[中文](README.md) | [English](README.en.md)
+
 DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 后缩成一条进度条，展开后能看到当前会话在做什么（思考、分析、写入、调用、授权、子代理），并直接发消息；窗口可拖动、可缩放，两种形态各自记住尺寸；前台全屏时自动隐藏。**
 
 > 本项目基于 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的代码（MIT License）改出来。
