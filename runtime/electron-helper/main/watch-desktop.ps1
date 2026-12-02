@@ -64,10 +64,12 @@ $targets = @(
 )
 $excluded = @('Shell_TrayWnd', 'Progman', 'WorkerW', 'Shell_SecondaryTrayWnd')
 $windowHandles = @{}
+$unfocused = $false
 
 function Get-DshState {
   $minimized = $false
   $hidden = $false
+  $desktopWindowPid = 0
   foreach ($target in $targets) {
     if ($target.HasExited) { continue }
     $target.Refresh()
@@ -85,6 +87,7 @@ function Get-DshState {
     }
     if ($handle -eq [IntPtr]::Zero) { continue }
     $windowHandles[$target.Id] = $handle
+    $desktopWindowPid = $target.Id
     $hidden = -not [DshWindowState]::IsWindowVisible($handle)
     $minimized = -not $hidden -and [DshWindowState]::IsIconic($handle)
     break
@@ -96,8 +99,13 @@ function Get-DshState {
     $name = New-Object System.Text.StringBuilder 256
     [void][DshWindowState]::GetClassName($foreground, $name, $name.Capacity)
     $class = $name.ToString()
-    $foregroundPid = 0
+    $foregroundPid = [uint32]0
     [void][DshWindowState]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid)
+    $ownProcess = ($OwnerProcessId -gt 0) -and ($foregroundPid -eq $OwnerProcessId)
+    # Clicking the overlay must not start a new background cycle and collapse it.
+    if (($desktopWindowPid -gt 0) -and ($foregroundPid -gt 0) -and -not $ownProcess) {
+      $script:unfocused = $foregroundPid -ne $desktopWindowPid
+    }
     $rect = New-Object DshWindowState+RECT
     if ([DshWindowState]::GetWindowRect($foreground, [ref]$rect)) {
       $monitor = [DshWindowState]::MonitorFromWindow($foreground, 2)
@@ -106,7 +114,6 @@ function Get-DshState {
       if ($monitor -ne [IntPtr]::Zero -and [DshWindowState]::GetMonitorInfo($monitor, [ref]$info)) {
         $m = $info.rcMonitor
         $coversMonitor = ($rect.Left -le $m.Left) -and ($rect.Top -le $m.Top) -and ($rect.Right -ge $m.Right) -and ($rect.Bottom -ge $m.Bottom)
-        $ownProcess = ($OwnerProcessId -gt 0) -and ($foregroundPid -eq $OwnerProcessId)
         if ($coversMonitor -and -not $ownProcess -and ($excluded -notcontains $class) -and -not [DshWindowState]::IsIconic($foreground)) {
           $fullscreen = $true
         }
@@ -114,7 +121,10 @@ function Get-DshState {
     }
   }
 
-  return ('{{"minimized":{0},"hidden":{1},"fullscreen":{2}}}' -f $minimized.ToString().ToLower(), $hidden.ToString().ToLower(), $fullscreen.ToString().ToLower())
+  if ($desktopWindowPid -eq 0) { $script:unfocused = $false }
+  return ('{{"minimized":{0},"hidden":{1},"unfocused":{2},"fullscreen":{3}}}' -f
+    $minimized.ToString().ToLower(), $hidden.ToString().ToLower(),
+    $script:unfocused.ToString().ToLower(), $fullscreen.ToString().ToLower())
 }
 
 if ($Minimize) {

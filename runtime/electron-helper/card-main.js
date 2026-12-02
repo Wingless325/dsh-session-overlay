@@ -173,7 +173,7 @@ app.whenReady().then(() => {
         return;
       }
       if (!state || typeof state !== 'object') return;
-      const background = state.minimized === true || state.hidden === true;
+      const background = state.minimized === true || state.hidden === true || state.unfocused === true;
       console.log('[DSH card] background=' + background + ' fullscreen=' + Boolean(state.fullscreen));
       card.setDesktopState(background, state.fullscreen === true);
     });
