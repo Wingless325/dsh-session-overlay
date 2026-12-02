@@ -18,6 +18,9 @@ const INTERACTION_TTL = 6_000;
 
 export function createCardDesktop(ctx: HostContext, log?: { info(message: string): void }) {
   let currentSessionId: string | null = null;
+  let sessionTitle = '';
+  let selectionRevision = 0;
+  const selectionListeners = new Set<() => void>();
   let connected = false;
   let pending: (DesktopTarget & { id: string; expiresAt: number }) | undefined;
   let lastPoll = 0;
@@ -48,9 +51,17 @@ export function createCardDesktop(ctx: HostContext, log?: { info(message: string
               sendJson(res, 400, { ok: false });
               return;
             }
-            currentSessionId = body.sessionId || null;
+            const nextId = body.sessionId || null;
+            const nextTitle = typeof body.sessionTitle === 'string' ? body.sessionTitle.slice(0, 300) : '';
+            const changed = nextId !== currentSessionId || nextTitle !== sessionTitle || !connected;
+            currentSessionId = nextId;
+            sessionTitle = nextTitle;
             if (!connected) log?.info('[DSH 会话浮窗] 主窗口同步已连接');
             connected = true;
+            if (changed) {
+              selectionRevision += 1;
+              for (const listener of selectionListeners) listener();
+            }
             if (pending && (pending.id === body.ack || pending.expiresAt <= Date.now())) pending = undefined;
             lastPoll = Date.now();
             if (Array.isArray(body.interactions)) {
@@ -70,8 +81,49 @@ export function createCardDesktop(ctx: HostContext, log?: { info(message: string
     'DSH 会话浮窗桌面同步',
   );
 
+  function navigate(target: DesktopTarget) {
+    const id = randomUUID();
+    pending = { ...target, id, expiresAt: Date.now() + TARGET_TTL };
+    return { id, connected };
+  }
+
+  function waitForSelection(ready: () => boolean, timeout: number, signal: AbortSignal): Promise<boolean> {
+    if (ready() || signal.aborted || timeout <= 0) return Promise.resolve(ready());
+    return new Promise((resolve) => {
+      const timer = setTimeout(finish, timeout);
+      function finish() {
+        clearTimeout(timer);
+        selectionListeners.delete(wake);
+        signal.removeEventListener('abort', finish);
+        resolve(ready());
+      }
+      function wake() {
+        if (ready()) finish();
+      }
+      selectionListeners.add(wake);
+      signal.addEventListener('abort', finish, { once: true });
+    });
+  }
+
   return {
-    selection: () => ({ currentSessionId, connected }),
+    selection: () => ({ currentSessionId, sessionTitle, connected, selectionRevision }),
+    onSelectionChange(listener: () => void) {
+      selectionListeners.add(listener);
+      return () => {
+        selectionListeners.delete(listener);
+      };
+    },
+    waitForSelectionChange(since: number, signal: AbortSignal) {
+      return waitForSelection(() => selectionRevision !== since, 4000, signal);
+    },
+    async select(sessionId: string, signal: AbortSignal) {
+      if (!connected || signal.aborted) return false;
+      if (sessionId === currentSessionId) return true;
+      const { id } = navigate({ sessionId });
+      const selected = await waitForSelection(() => currentSessionId === sessionId, 5500, signal);
+      if (!selected && pending?.id === id) pending = undefined;
+      return selected;
+    },
     interaction(sessionId: string): CardInteraction | undefined {
       return Date.now() - lastPoll <= INTERACTION_TTL ? interactions.get(sessionId) : undefined;
     },
@@ -93,11 +145,7 @@ export function createCardDesktop(ctx: HostContext, log?: { info(message: string
         commands.set(command.id, { command, finish });
       });
     },
-    navigate(target: DesktopTarget) {
-      const id = randomUUID();
-      pending = { ...target, id, expiresAt: Date.now() + TARGET_TTL };
-      return { id, connected };
-    },
+    navigate,
     cancel(id: string) {
       if (pending?.id === id) pending = undefined;
     },

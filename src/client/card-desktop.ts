@@ -8,7 +8,14 @@ import type {
   QuestionItem,
 } from '../shared/card-interaction.ts';
 
-type SessionRow = { id: string; retainedBy?: { mainView?: number }; origin?: string };
+type SessionRow = {
+  id: string;
+  retainedBy?: { mainView?: number };
+  origin?: string;
+  title?: string;
+  displayTitle?: string;
+  blank?: boolean;
+};
 type PendingInteraction = { key: string } & (
   | {
       kind: 'approval';
@@ -44,7 +51,13 @@ type ClientContext = {
       subscribe(fn: () => void): () => void;
     };
   };
-  uiWorkspace: { openSession(sessionId: string): void };
+  uiWorkspace: {
+    openSession(sessionId: string): void;
+    selection?: {
+      getSnapshot(): { sessionId?: string; subagentAddress?: { parentSessionId: string } };
+      subscribe(fn: () => void): () => void;
+    };
+  };
   effect(fn: () => () => void, label: string): void;
   inject(needs: string[], setup: (scope: Parameters<typeof registerShortcutSettings>[0]) => void): void;
 };
@@ -107,12 +120,19 @@ function apply(ctx: ClientContext): void {
     let approvalObserver: MutationObserver | undefined;
     let approvalTimer: ReturnType<typeof setTimeout> | undefined;
     let unsubscribeApproval: (() => void) | undefined;
-    let lastSent: string | null | undefined;
+    let lastSent: string | undefined;
 
-    function activeSession(): string | null {
-      const rows = Object.values(ctx.sessions.list.getSnapshot().byId);
-      const active = rows.find((session) => (session.retainedBy?.mainView ?? 0) > 0);
-      return active?.origin === 'subagent' ? null : (active?.id ?? null);
+    function activeSession(): { sessionId: string | null; sessionTitle: string } {
+      const rows = ctx.sessions.list.getSnapshot().byId;
+      const selected = ctx.uiWorkspace.selection?.getSnapshot();
+      const retained = Object.values(rows).find((row) => (row.retainedBy?.mainView ?? 0) > 0);
+      const sessionId = selected
+        ? (selected.subagentAddress?.parentSessionId ?? selected.sessionId ?? null)
+        : retained?.origin === 'subagent'
+          ? null
+          : (retained?.id ?? null);
+      const row = sessionId ? rows[sessionId] : undefined;
+      return { sessionId, sessionTitle: row?.title || (row?.blank ? '新会话' : (row?.displayTitle ?? '')) };
     }
 
     function stopApprovalFocus(): void {
@@ -127,7 +147,7 @@ function apply(ctx: ClientContext): void {
       stopApprovalFocus();
       function reveal(): boolean {
         const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-approval-key]'));
-        if (activeSession() !== target.sessionId) return false;
+        if (activeSession().sessionId !== target.sessionId) return false;
         const pending = ctx.uiSession.sessionStatus.getSnapshot().get(target.sessionId)?.pendingInteraction;
         if (
           pending?.kind !== 'approval' ||
@@ -161,17 +181,18 @@ function apply(ctx: ClientContext): void {
     async function sync(force = false): Promise<void> {
       if (stopped) return;
       if (inFlight) {
-        again = again || force || activeSession() !== lastSent;
+        again = again || force || JSON.stringify(activeSession()) !== lastSent;
         return;
       }
-      const sessionId = activeSession();
-      if (!force && sessionId === lastSent) return;
+      const selection = activeSession();
+      const signature = JSON.stringify(selection);
+      if (!force && signature === lastSent) return;
       inFlight = true;
       try {
         const result = await fetch(ROUTE_SEGMENT + '/desktop-sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-DSH-Session-Card': 'desktop-v1' },
-          body: JSON.stringify({ sessionId, ack, receipt, interactions: interactions() }),
+          body: JSON.stringify({ ...selection, ack, receipt, interactions: interactions() }),
           signal: AbortSignal.timeout(3500),
           cache: 'no-store',
         });
@@ -181,7 +202,7 @@ function apply(ctx: ClientContext): void {
           command?: InteractionCommand | null;
         };
         if (stopped) return;
-        lastSent = sessionId;
+        lastSent = signature;
         if (command && command.expiresAt > Date.now() && command.id !== receipt?.id) {
           receipt = { id: command.id, ok: await settle(command) };
           again = true;
@@ -221,6 +242,7 @@ function apply(ctx: ClientContext): void {
     const publish = () => queueMicrotask(() => void sync());
     const wake = () => void sync(true);
     const unsubscribe = ctx.sessions.list.subscribe(publish);
+    const unsubscribeSelection = ctx.uiWorkspace.selection?.subscribe(publish);
     const unsubscribeInteractions = ctx.uiSession.sessionStatus.subscribe(wake);
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
@@ -231,6 +253,7 @@ function apply(ctx: ClientContext): void {
       clearTimeout(timer);
       stopApprovalFocus();
       unsubscribe();
+      unsubscribeSelection?.();
       unsubscribeInteractions();
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', wake);

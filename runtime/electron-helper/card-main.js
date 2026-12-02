@@ -68,7 +68,10 @@ app.whenReady().then(() => {
     });
   }
 
-  handle('dsh-card:sessions', (focus) => request('card-sessions', focus ? { focus } : undefined));
+  handle('dsh-card:sessions', (focus, selection) =>
+    request('card-sessions', { ...(focus ? { focus } : {}), ...(Number.isFinite(selection) ? { selection } : {}) }),
+  );
+  handle('dsh-card:select-session', (sessionId) => request('card-select-session', undefined, { sessionId }, 8000));
   handle('dsh-card:history', (session) => request('card-history', { session }));
   handle('dsh-card:subagent', (session, child) => request('card-subagent', { session, child }));
   handle('dsh-card:state', (session, since) => request('card-state', { session, since }));

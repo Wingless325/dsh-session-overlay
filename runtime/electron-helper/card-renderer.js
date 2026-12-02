@@ -76,7 +76,8 @@ let phase = 'idle';
 let visible = Boolean(!bridge.onVisibility && !document.hidden);
 let minimizeCycle;
 let shownMinimizeCycle;
-let manualSelection = false;
+let selectionRevision;
+let switchingSession = false;
 let connected = false;
 let reading = false;
 let displayedApprovals = '';
@@ -94,7 +95,6 @@ let progressRevision = -1;
 let currentProgress = null;
 let progressConnected = false;
 let disconnectedAt = 0;
-let pinnedProgressSession;
 let displayedProgressTask;
 let listOpen = false;
 let listChanging = false;
@@ -347,8 +347,14 @@ function updateComposer() {
   const files = stagedFiles.get(sessionId) ?? [];
   const picking = selected && submission(sessionId).picking;
   send.disabled =
-    !selected || sending || picking || modelSwitchSession === sessionId || (!draft.value.trim() && !files.length);
-  pickFilesButton.disabled = !selected || picking || sending || typeof bridge.pickFiles !== 'function';
+    !selected ||
+    switchingSession ||
+    sending ||
+    picking ||
+    modelSwitchSession === sessionId ||
+    (!draft.value.trim() && !files.length);
+  pickFilesButton.disabled =
+    !selected || switchingSession || picking || sending || typeof bridge.pickFiles !== 'function';
   pickFilesButton.textContent = picking ? '添加中' : '附件';
   renderDraftFiles(files, Boolean(sending || picking));
   send.firstChild.textContent = sending ? '提交中 ' : '发送 ';
@@ -413,10 +419,16 @@ async function startNewSession() {
     const result = await bridge.newSession(sessionId);
     if (!result?.ok || !result.sessionId) throw new Error(result?.message || '新建会话失败');
     if (!visible || !expanded || cycle !== minimizeCycle) return;
-    manualSelection = true;
-    sessions = [{ id: result.sessionId, lastUser: '新会话', phase: 'idle' }, ...sessions];
-    selectSession(result.sessionId);
-    draft.focus();
+    if (!sessions.some((item) => item.id === result.sessionId)) {
+      sessions = [{ id: result.sessionId, lastUser: '新会话', phase: 'idle' }, ...sessions];
+    }
+    if (result.synced === true) {
+      selectSession(result.sessionId);
+      draft.focus();
+    } else {
+      renderSessions();
+      setStatus('会话已新建，主界面暂未确认切换。', true);
+    }
   } catch (error) {
     setStatus(error.message || '新建会话失败', true);
   } finally {
@@ -474,7 +486,6 @@ async function archiveSession(id) {
     if (!result?.ok) throw new Error(result?.message || '归档失败');
     sessions = sessions.filter((session) => session.id !== id);
     if (id === sessionId) {
-      manualSelection = true;
       selectSession('');
     } else {
       renderSessions();
@@ -957,18 +968,20 @@ function applySnapshot(snapshot) {
 
 async function refreshSessions(epoch) {
   try {
-    const result = await bridge.sessions(manualSelection && sessionId ? sessionId : undefined);
+    const result = await bridge.sessions(sessionId || undefined, selectionRevision);
     if (epoch !== requestEpoch) return;
     connected = Boolean(result.connected);
+    selectionRevision = Number.isFinite(result.selectionRevision) ? result.selectionRevision : undefined;
     const next = result.sessions ?? [];
-    const desktopId = next.some((item) => item.id === result.currentSessionId) ? result.currentSessionId : '';
+    const desktopId = typeof result.currentSessionId === 'string' ? result.currentSessionId : '';
+    if (desktopId && !next.some((item) => item.id === desktopId)) {
+      next.unshift({ id: desktopId, lastUser: result.sessionTitle || '', phase: 'idle' });
+    }
     if (JSON.stringify(next) !== JSON.stringify(sessions)) {
       sessions = next;
       renderSessions();
     }
-    if (sessionId && !next.some((item) => item.id === sessionId)) {
-      selectSession(manualSelection ? '' : desktopId);
-    } else if (!manualSelection && sessionId !== desktopId) {
+    if (sessionId !== desktopId) {
       selectSession(desktopId);
     } else if (!sessionId) {
       showEmpty(sessions.length ? '请选择一条会话继续。' : '暂无会话。可返回主窗口开始对话。');
@@ -983,7 +996,7 @@ async function refreshSessions(epoch) {
   } finally {
     if (epoch === requestEpoch && visible) {
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => void refreshSessions(epoch), sessionId ? 4500 : 1200);
+      refreshTimer = setTimeout(() => void refreshSessions(epoch), selectionRevision === undefined ? 1100 : 80);
     }
   }
 }
@@ -993,7 +1006,6 @@ async function watchSession(epoch, id, readHistory) {
     const next = readHistory ? await bridge.history(id) : await bridge.state(id, revision);
     if (epoch !== requestEpoch) return;
     if (next.ok === false || !Array.isArray(next.frames) || (next.sessionId && next.sessionId !== id)) {
-      void refreshSessions(epoch);
       throw new Error(next.message || '会话读取失败');
     }
     reading = false;
@@ -1042,10 +1054,9 @@ function progressTasks(now) {
   const unread = (currentProgress?.unread ?? currentProgress?.failures ?? []).filter(
     (task) => !seenOutcomes.has(taskKey(task)),
   );
-  const live = tasks.find((task) => task.sessionId === pinnedProgressSession);
   const preferred = tasks.find((task) => task.sessionId === currentProgress?.preferredSessionId);
-  const task = live ?? preferred ?? tasks[0] ?? recent[0] ?? unread[0] ?? null;
-  pinnedProgressSession = task && !task.finishedAt ? task.sessionId : undefined;
+  const mirrors = currentProgress && Object.hasOwn(currentProgress, 'currentSession');
+  const task = mirrors ? currentProgress.currentSession : (preferred ?? tasks[0] ?? recent[0] ?? unread[0] ?? null);
   return { task, tasks, recent, unread };
 }
 
@@ -1212,6 +1223,9 @@ function renderProgress() {
     ).values(),
   ]);
   let detail = progressConnected ? '等待新任务' : '连接 DeepSeek Harness';
+  if (currentProgress && Object.hasOwn(currentProgress, 'desktopConnected')) {
+    detail = currentProgress.desktopConnected ? '主界面未打开会话' : '正在同步主界面';
+  }
   if (task) {
     const agents = task.activeAgents ? task.activeAgents + ' 个子代理运行中' : '';
     if (primaryApprovals.length > 1) detail = primaryApprovals.length + ' 条待授权，点开查看';
@@ -1224,7 +1238,10 @@ function renderProgress() {
         task.activeTool ||
         agents ||
         (task.finishedTools ? '已处理 ' + task.finishedTools + ' 项工具调用' : '正在推进任务');
-    else detail = task.phase === 'error' ? '展开查看任务详情' : task.phase === 'done' ? '可展开查看结果' : '任务已停止';
+    else if (task.phase === 'error') detail = '展开查看任务详情';
+    else if (task.phase === 'done' || !task.finishedAt)
+      detail = task.lastReply || (task.phase === 'done' ? '可展开查看结果' : '当前会话暂无运行任务');
+    else detail = '任务已停止';
   }
   if (disconnectedAt) detail = '连接中断，正在重试';
   else if (progressActionError) detail = progressActionError;
@@ -1294,7 +1311,23 @@ async function openProgressApproval(task, request) {
   }
 }
 
-async function changeMode(next, task = displayedProgressTask) {
+async function requestDesktopSelection(id) {
+  if (!id || switchingSession || sessionId === id || !visible) return;
+  switchingSession = true;
+  updateComposer();
+  try {
+    const result = await bridge.selectSession(id);
+    if (!result?.ok || result.sessionId !== id) throw new Error(result?.message || '主界面未确认切换');
+    if (visible && expanded) selectSession(id);
+  } catch (error) {
+    if (visible && expanded) setStatus(error.message || '无法切换主界面会话', true);
+  } finally {
+    switchingSession = false;
+    updateComposer();
+  }
+}
+
+async function changeMode(next, task) {
   if (changingMode || listChanging || !compactSupported || expanded === next) return;
   changingMode = true;
   const cycle = minimizeCycle;
@@ -1311,11 +1344,11 @@ async function changeMode(next, task = displayedProgressTask) {
     pendingOutcomeReview = undefined;
     if (expanded) {
       applyListState(false);
-      const taskId = task?.sessionId || '';
-      manualSelection = Boolean(taskId);
-      if (hasUnreadOutcome(task)) pendingOutcomeReview = task;
-      if (taskId !== sessionId) {
-        selectSession(taskId);
+      const target = task ?? displayedProgressTask;
+      if (hasUnreadOutcome(target)) pendingOutcomeReview = target;
+      if (task && task.sessionId !== sessionId) {
+        restart();
+        await requestDesktopSelection(task.sessionId);
         return;
       }
     }
@@ -1337,6 +1370,7 @@ function restart() {
   clearTimeout(interactionTimer);
   clearTimeout(pollTimer);
   clearInterval(progressClock);
+  selectionRevision = undefined;
   if (!visible) return;
   const epoch = requestEpoch;
   if (!expanded) {
@@ -1396,6 +1430,7 @@ function acceptSubmission(id, state, requestId, original) {
 
 async function submit(event) {
   event.preventDefault();
+  if (switchingSession) return;
   const text = draft.value.trim();
   const receipts = (stagedFiles.get(sessionId) ?? []).map((file) => file.receiptId);
   if (
@@ -1461,12 +1496,10 @@ function visibility(state) {
     applyListState(!expanded && nativeState.listOpen);
     if (newMinimization) {
       currentProgress = null;
-      pinnedProgressSession = undefined;
       displayedProgressTask = null;
       progressConnected = false;
       disconnectedAt = 0;
       progressActionError = undefined;
-      manualSelection = false;
       if (sessionId) {
         selectSession('');
         return;
@@ -1484,8 +1517,7 @@ sessionsNode.addEventListener('click', (event) => {
   }
   const tab = event.target.closest('[data-session]');
   if (!tab) return;
-  manualSelection = true;
-  selectSession(tab.dataset.session);
+  void requestDesktopSelection(tab.dataset.session);
   tab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 });
 sessionsNode.addEventListener(

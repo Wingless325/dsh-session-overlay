@@ -40,6 +40,7 @@ export function apply(ctx: HostContext): void {
     maxImageBytes: ctx.get('attachments')?.imageLimits?.maxImageBytes,
   };
   const desktop = createCardDesktop(ctx, log);
+  ctx.effect(() => desktop.onSelectionChange(cardFeed.invalidate), 'DSH 浮窗会话选择同步');
   const cardShortcut = createCardShortcut(ctx);
   let helper: HelperProcess | undefined;
   let disposed = false;

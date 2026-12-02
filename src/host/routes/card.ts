@@ -82,8 +82,24 @@ export async function handleCardRoutes(
   if (input.rest === 'card-progress' && input.method === 'GET') {
     const since = Number(input.url.searchParams.get('since') ?? -1);
     await cardFeed.waitForRevision(since, 8000, undefined, signal);
-    const preferred = desktop?.selection().currentSessionId ?? null;
     const archivedIds = new Set(workspace?.archivedSessionIds);
+    const candidate = desktop?.selection().currentSessionId;
+    if (candidate && controller && !archivedIds.has(candidate)) {
+      try {
+        await cardFeed.loadHistory(candidate, async () => {
+          const { records } = await controller.page(
+            { address: { kind: 'session', sessionId: candidate }, maxMessages: 30 },
+            signal,
+          );
+          return records.map((record) => record.event);
+        });
+      } catch {
+        /* Native task status remains available if history cannot be read yet. */
+      }
+    }
+    const selection = desktop?.selection();
+    const preferred =
+      selection?.currentSessionId && !isArchived(selection.currentSessionId) ? selection.currentSessionId : null;
     const active = cardFeed.progress().filter((task) => !archivedIds.has(task.sessionId));
     const busy = active.filter((task) => ['thinking', 'working', 'replying', 'waiting'].includes(task.phase));
     busy.sort(
@@ -103,10 +119,26 @@ export async function handleCardRoutes(
       .filter((task) => !archivedIds.has(task.sessionId))
       .sort((a, b) => b.finishedAt - a.finishedAt);
     const failures = unread.filter((task) => task.phase === 'error');
+    const current = preferred ? active.find((task) => task.sessionId === preferred) : undefined;
+    const currentRun = busy.find((task) => task.sessionId === preferred);
+    const result = recent.find((task) => task.sessionId === preferred);
+    const currentSession = preferred
+      ? {
+          ...(currentRun ?? result ?? current),
+          sessionId: preferred,
+          phase: currentRun?.phase ?? result?.phase ?? 'idle',
+          startedAt: currentRun?.startedAt ?? result?.startedAt ?? 0,
+          finishedAt: result && !currentRun ? result.finishedAt : 0,
+          lastUser: selection?.sessionTitle || current?.lastUser || result?.lastUser,
+          lastReply: current?.lastReply ?? result?.lastReply,
+        }
+      : null;
     // A terminal result is allowed to expire even without another Host event.
     return okResult({
       revision: cardFeed.revision(),
-      task: busy[0] ?? recent[0] ?? null,
+      task: currentSession,
+      currentSession,
+      desktopConnected: selection?.connected ?? false,
       otherActive: Math.max(0, busy.length - 1),
       preferredSessionId: preferred,
       tasks: busy,
@@ -116,8 +148,10 @@ export async function handleCardRoutes(
     });
   }
   if (input.rest === 'card-sessions' && input.method === 'GET') {
+    const since = input.url.searchParams.get('selection');
+    if (since !== null && desktop) await desktop.waitForSelectionChange(Number(since), signal);
     const items = controller ? (await controller.list({}, signal)).items : [];
-    const selection = desktop?.selection() ?? { currentSessionId: null, connected: false };
+    const selection = desktop?.selection() ?? { currentSessionId: null, connected: false, selectionRevision: 0 };
     const archivedIds = new Set(workspace?.archivedSessionIds);
     if (selection.currentSessionId && archivedIds.has(selection.currentSessionId)) selection.currentSessionId = null;
     if (!controller)
@@ -222,6 +256,25 @@ export async function handleCardRoutes(
       return failResult('generate-error', '暂时无法读取子代理历史');
     }
   }
+  if (input.rest === 'card-select-session') {
+    if (input.method !== 'POST') return methodNotAllowed();
+    if (!desktop || !controller) return failResult('unsupported', '主界面会话同步暂不可用');
+    let id: unknown;
+    try {
+      id = JSON.parse(input.body ?? 'null')?.sessionId;
+    } catch {
+      return invalidJson();
+    }
+    if (typeof id !== 'string' || !id || id.length > 160 || isArchived(id))
+      return failResult('bad-request', '该会话已不可用');
+    const { items } = await controller.list({}, signal);
+    if (!items.some((item) => item.sessionId === id && item.origin !== 'subagent')) {
+      return failResult('bad-request', '找不到这个会话');
+    }
+    return (await desktop.select(id, signal))
+      ? okResult({ ok: true, sessionId: id })
+      : failResult('generate-error', '主界面未确认切换，请重试');
+  }
   if (input.rest === 'card-read-outcome') {
     if (input.method !== 'POST') return methodNotAllowed();
     try {
@@ -253,7 +306,8 @@ export async function handleCardRoutes(
         workspaces.find((item) => cwd && item.path.toLowerCase() === cwd.toLowerCase());
       const session = await controller.create(selected ? { workspaceId: selected.id } : cwd ? { cwd } : {});
       cardFeed.noteCreatedSession(session.sessionId);
-      return okResult({ ok: true, sessionId: session.sessionId });
+      const synced = (await desktop?.select(session.sessionId, signal)) ?? false;
+      return okResult({ ok: true, sessionId: session.sessionId, synced });
     } catch {
       return failResult('generate-error', 'DSH 未能新建会话，请重试');
     }

@@ -120,6 +120,7 @@ function reduceEvents(events: readonly CardEvent[]) {
   const pendingTools = new Map<unknown, CardFrame>();
   let phase: CardPhase = 'idle';
   let lastUser = '';
+  let lastReply = '';
   let startedAt = 0;
   let turnSeq: number | undefined;
   let finishedAt = 0;
@@ -177,11 +178,14 @@ function reduceEvents(events: readonly CardEvent[]) {
         phase = 'thinking';
         break;
       }
-      case 'assistant/message':
+      case 'assistant/message': {
         push('reasoning', messageText(data.message, 'reasoning'));
-        push('assistant', messageText(data.message, 'text'), data.message);
+        const reply = messageText(data.message, 'text');
+        push('assistant', reply, data.message);
+        if (reply.trim()) lastReply = reply.replace(/\s+/g, ' ').trim().slice(0, 180);
         phase = 'working';
         break;
+      }
       case 'assistant/reasoning': {
         const text = data.reasoning ?? data.thinking;
         const last = frames[frames.length - 1];
@@ -279,6 +283,7 @@ function reduceEvents(events: readonly CardEvent[]) {
     phase,
     approvals: [...approvals.values()],
     lastUser,
+    lastReply,
     submissions,
     subagentLabels,
     startedAt,
@@ -302,6 +307,8 @@ export function createCardFeed({
   type Card = {
     events: CardEvent[];
     updatedAt: number;
+    nativeRunning?: boolean;
+    nativeStartedAt?: number;
     view: ReturnType<typeof reduceEvents>;
     history?: Promise<void>;
     revision: number;
@@ -369,6 +376,7 @@ export function createCardFeed({
     const card: Card = {
       events: [],
       updatedAt: 0,
+      nativeRunning: typeof ctx.agents?.get === 'function' ? ctx.agents.get(id)?.status === 'running' : undefined,
       view: reduceEvents([]),
       revision: 0,
       discarded: new Set(),
@@ -397,15 +405,49 @@ export function createCardFeed({
     changed(changedCard);
   }
 
-  function changed(card: Card): void {
-    card.revision = ++revision;
+  function invalidate(): void {
+    revision += 1;
     for (const wake of waiters) wake();
   }
 
+  function changed(card: Card): void {
+    card.revision = revision + 1;
+    invalidate();
+  }
+
+  const runningPhases = new Set<CardPhase>(['thinking', 'working', 'replying', 'waiting']);
   function phaseOf(card: Card): CardPhase {
-    if (card.view.approvals.length || card.view.waitingQuestions) return 'waiting';
-    if (card.stream) return card.stream.text ? 'replying' : 'thinking';
-    return card.view.phase;
+    const phase =
+      card.view.approvals.length || card.view.waitingQuestions
+        ? 'waiting'
+        : card.stream
+          ? card.stream.text
+            ? 'replying'
+            : 'thinking'
+          : card.view.phase;
+    if (card.nativeRunning === false && runningPhases.has(phase)) return 'idle';
+    if (
+      card.nativeRunning &&
+      (phase === 'idle' ||
+        ((phase === 'done' || phase === 'error') && (card.nativeStartedAt ?? 0) >= card.view.finishedAt))
+    )
+      return 'working';
+    return phase;
+  }
+
+  function recordNativeStatus(agent: { session: unknown }, status: 'running' | 'idle'): void {
+    const id = sessionIdOf(agent.session);
+    if (id === 'unknown' || !shouldNotifySession(agent.session)) return;
+    const running = status === 'running';
+    const existing = cards.get(id);
+    if (!existing && !running) return;
+    const card = existing ?? cardOf(id);
+    if (existing && card.nativeRunning === running) return;
+    card.nativeRunning = running;
+    card.updatedAt = Date.now();
+    if (running) card.nativeStartedAt = card.updatedAt;
+    else card.stream = undefined;
+    changed(card);
   }
 
   function list(): CardSessionInfo[] {
@@ -447,18 +489,24 @@ export function createCardFeed({
     const phase = phaseOf(card);
     const activeAgents = Array.from(card.subagentRuns.values()).filter((item) => item.status === 'running');
     const delegated = activeAgents.length > 0 && (phase === 'idle' || phase === 'done');
+    const active = delegated || runningPhases.has(phase);
     return {
       sessionId,
       phase: delegated ? ('working' as const) : phase,
       updatedAt: card.updatedAt,
-      startedAt: delegated ? Math.min(...activeAgents.map((item) => item.startedAt)) : view.startedAt,
-      finishedAt: delegated ? 0 : view.finishedAt,
+      startedAt: delegated
+        ? Math.min(...activeAgents.map((item) => item.startedAt))
+        : active && (!view.startedAt || view.finishedAt)
+          ? (card.nativeStartedAt ?? 0)
+          : view.startedAt,
+      finishedAt: active ? 0 : view.finishedAt,
       finishedTools: view.finishedTools,
       activeTool: phase === 'working' ? view.activeTool : undefined,
       activeAgents: activeAgents.length,
       lastUser: view.lastUser,
-      approvals: view.approvals,
-      waitingQuestions: view.waitingQuestions,
+      lastReply: view.lastReply || undefined,
+      approvals: active ? view.approvals : [],
+      waitingQuestions: active ? view.waitingQuestions : 0,
     };
   }
 
@@ -618,6 +666,15 @@ export function createCardFeed({
       },
       { global: true },
     );
+    const disposeStatus = ctx.on(
+      'agent/status',
+      ({ agent, status }: { agent: { session: unknown }; status: 'running' | 'idle' }) => {
+        recordNativeStatus(agent, status);
+      },
+      { global: true },
+    );
+    for (const agent of ctx.agents?.list?.() ?? [])
+      if (agent.status === 'running') recordNativeStatus(agent, 'running');
     const disposeDiscarded = ctx.on(
       'agent/inbox/discarded',
       ({ agent, message }: { agent: { session: unknown }; message: unknown }) => {
@@ -646,6 +703,7 @@ export function createCardFeed({
       disposeSubagentEnd();
       disposeStream();
       disposeDiscarded();
+      disposeStatus();
       for (const wake of waiters) wake(true);
     };
   }, 'DSH 会话浮窗事件');
@@ -705,6 +763,7 @@ export function createCardFeed({
     },
     revision: () => revision,
     waitForRevision,
+    invalidate,
     stats: () => ({ events: eventCount, sessions: cards.size, lastType }),
     loadHistory(id: string, load: () => Promise<readonly unknown[]>): Promise<void> {
       const card = cardOf(id);

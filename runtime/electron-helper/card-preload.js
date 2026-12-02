@@ -3,7 +3,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cardBridge', {
-  sessions: (focus) => ipcRenderer.invoke('dsh-card:sessions', focus),
+  sessions: (focus, selection) => ipcRenderer.invoke('dsh-card:sessions', focus, selection),
+  selectSession: (sessionId) => ipcRenderer.invoke('dsh-card:select-session', sessionId),
   history: (session) => ipcRenderer.invoke('dsh-card:history', session),
   subagent: (session, child) => ipcRenderer.invoke('dsh-card:subagent', session, child),
   state: (session, since) => ipcRenderer.invoke('dsh-card:state', session, since),
