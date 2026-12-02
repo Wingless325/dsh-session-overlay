@@ -2,7 +2,7 @@
 
 [中文](README.md) | [English](README.en.md)
 
-DSH（DeepSeek Harness）的会话浮窗插件：**DSH 主窗口最小化、收进系统托盘或失去焦点时显示进度条，展开后能看到当前会话在做什么（思考、分析、写入、调用、授权、子代理），并直接发消息；窗口可拖动、可缩放，两种形态各自记住尺寸；前台全屏时自动隐藏。**
+DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH 或将主窗口关闭到系统托盘后显示进度条，展开后能看到当前会话在做什么（思考、分析、写入、调用、授权、子代理），并直接发消息；窗口可拖动、可缩放，两种形态各自记住尺寸；前台全屏时自动隐藏。**
 
 > 本项目基于 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的代码（MIT License）改出来。
 > 说直接点：它那套东西对这个项目**基本没用**——精灵动画、宠物菜单、气泡、语音、余额、互动、素材生成，一个都没用上；
@@ -26,7 +26,7 @@ DSH（DeepSeek Harness）的会话浮窗插件：**DSH 主窗口最小化、收�
 
 ## 现在能做什么
 
-- **主窗口退到后台时的进度条**：主窗口最小化、收进系统托盘或切到其他应用时，默认在**左下角**常驻一条紧凑卡片（处理中 / 秒数 / 当前任务摘要 / 展开 / ×）；右下角留给 `dsh-pet`，两者可同时装、互不遮挡。
+- **主窗口退到后台时的进度条**：最小化或点主窗口的「×」收进系统托盘时，默认在**左下角**常驻一条紧凑卡片（处理中 / 秒数 / 当前任务摘要 / 展开 / ×）；右下角留给 `dsh-pet`，两者可同时装、互不遮挡。
 - 按快捷键可显示或隐藏浮窗，DSH 主窗口开着时也可以用。默认 **Ctrl+Alt+Shift+D**，可在「设置 → 会话浮窗」修改或禁用。
 - **后台提问提醒**：另一会话等你回答时，进度条会显示待回答数量，点开列表可直接回答对应会话。
 - **展开面板**（默认约 880×460，最小 620×340，可拖动、可缩放；进度条与展开各自记住自己的尺寸）：
@@ -71,7 +71,7 @@ npm pack --dry-run    # 检查发布内容（prepack 会自动 bundle）
 | `src/host/routes/card.ts` | `card-state` / `card-sessions` / `card-history` / `card-send` 等路由 |
 | `runtime/electron-helper/card-main.js` | 浮窗进程入口（卡片模式） |
 | `runtime/electron-helper/main/card.js` | 窗口创建、拖动、边缘缩放、全屏隐藏、位置与尺寸持久化 |
-| `runtime/electron-helper/main/watch-desktop.ps1` | 最小化、托盘隐藏、前台焦点和全屏状态检测（输出 JSON） |
+| `runtime/electron-helper/main/watch-desktop.ps1` | 最小化、托盘隐藏和全屏状态检测（输出 JSON） |
 | `runtime/electron-helper/card.html` + `card-*.js/css` | 浮窗页面（直角、深色、无宠物） |
 | `cordis.patch.yml` | bundle 挂载声明（entry id = 包名） |
 | `scripts/smoke.mjs` | 静态自检（不依赖 Electron / DSH） |
@@ -82,10 +82,6 @@ npm pack --dry-run    # 检查发布内容（prepack 会自动 bundle）
 - 浮窗始终接收鼠标：它覆盖的那块桌面区域点不到下面的窗口（这是移除穿透换来的拖动/缩放可靠性）。
 - 全屏判定看“前台窗口是否盖满显示器”，个别无边框最大化窗口可能被当作全屏。
 - 可以和上游 `dsh-pet` 共存：bundle entry id、插件名、HTTP 路由前缀、bridge 前缀、helper 的 Electron userData 目录都不同（已逐项核对，零重叠）；浮窗默认落在**左下角**，把右下角留给宠物，两者互不遮挡，位置各自记忆。
-
-## 字体
-
-界面文字使用「上首软糖体」（`runtime/electron-helper/assets/fonts/shangshou-ruantangti.ttf`，随包分发）。字体版权归上首造字所有，本仓库仅将其用于界面显示；如需二次分发或商用，请自行向上首造字确认授权。
 
 ## License
 

@@ -76,8 +76,8 @@ check('全屏隐藏逻辑', cardJs.includes('!fullscreen'));
 
 const watcher = readFileSync(path.join(root, 'runtime/electron-helper/main/watch-desktop.ps1'), 'utf8');
 check(
-  'watcher 输出最小化、托盘隐藏、焦点和全屏状态',
-  ['minimized', 'hidden', 'unfocused', 'fullscreen'].every((field) => watcher.includes('"' + field + '"')),
+  'watcher 输出最小化、托盘隐藏和全屏状态',
+  watcher.includes('"minimized"') && watcher.includes('"hidden"') && watcher.includes('"fullscreen"'),
 );
 check('watcher 支持 -Once', watcher.includes('[switch]$Once'));
 
@@ -90,12 +90,6 @@ check('不再使用 app-region 拖动', !css.includes('-webkit-app-region: drag'
 check('问题调用折成 question 帧', feed.includes('QUESTION_TOOLS') && feed.includes("push('question'"));
 check('渲染端显示问题行', renderer.includes("frame.kind === 'question'"));
 check('默认位置在左下、避开宠物右下', cardJs.includes('x: area.x + 24,'));
-
-
-const cardHtml = readFileSync(path.join(root, 'runtime/electron-helper/card.html'), 'utf8');
-check('界面字体已声明', css.includes('@font-face') && css.includes("font-family: 'ShangShouRT'"));
-check('字体文件随助手分发', existsSync(path.join(root, 'runtime/electron-helper/assets/fonts/shangshou-ruantangti.ttf')));
-check('CSP 允许本地字体', cardHtml.includes('font-src'));
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} 项失败：`);
