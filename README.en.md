@@ -1,6 +1,6 @@
 # dsh-session-overlay
 
-A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or when another app has focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, questions, subagents), send messages, images and files, and answer approvals; drag or resize the window, each mode remembers its own size, pin it to a display, and toggle it with a shortcut. It auto-hides while a fullscreen app covers its display.
+A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or when another app has focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, questions, subagents), send messages, images and files, and answer approvals; drag or resize the window, each mode remembers its own size, pin it to a display, and toggle it with a shortcut. It auto-hides while a fullscreen app covers its display. You can also mute a single session, manage queued messages, and scroll back through older history.
 
 > Built on code from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (MIT License).
 > Straight up: its feature set is **basically useless** here — sprite animations, pet menu, bubbles, voice, balance, interactions, asset generation, none of it is used.
@@ -28,6 +28,10 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 - **Show/hide shortcut**: toggle the overlay even while the main DSH window is open. Default **Ctrl+Alt+Shift+D**, configurable or disabled in *Settings → Session overlay*.
 - **Task counters**: the chip separates background runs, pending actions, unread completions, and failures. Select a counter to see its list.
 - **Follow a background task**: click **Follow** on any running task in the task list and the chip keeps showing that task's progress while you switch to other sessions in the main DSH window. When the task finishes it returns to following the current session; click **Following** on the chip to unfollow at any time.
+- **Windows notifications**: Settings → Session overlay → Windows notifications — Off / Important only (approvals, questions, failures) / Followed tasks only; a test notification button is included.
+- **Mute a session**: "Mute 30 min" on the chip pauses notifications for that session only; unmute from the chip, or open **Mute manager** to review every muted session.
+- **Queued messages**: the **Queued** dialog lists messages still waiting to be sent in the current session and lets you remove them.
+- **Load older messages**: **Load older messages** at the bottom of the transcript pages backwards through history.
 - **Expanded panel** (about 880×460 by default, minimum 620×340, draggable and resizable; the chip and the panel each remember their own size):
   - Process frames: `thinking · …`, analysis/reply, writes (file-writing actions), `tool call · tool name · what it does`, approval requests, subagents;
   - **Question prompt**: when DSH asks via `ask_user_question` / `request_user_input`, an accented `question · content (options…)` row appears and the phase switches to "waiting" — you know what it is waiting for without switching back to the main window;
