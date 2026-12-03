@@ -1,6 +1,6 @@
 # dsh-session-overlay
 
-A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or when another app has focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, questions, subagents), send messages, images and files, and answer approvals; drag or resize the window, each mode remembers its own size, pin it to a display, and toggle it with a shortcut. It auto-hides while a fullscreen app covers its display. You can also mute a single session, manage queued messages, and scroll back through older history.
+A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or when another app has focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, questions, subagents), send messages, images and files, and answer approvals; drag or resize the window, each mode remembers its own size, pin it to a display, and toggle it with a shortcut. It auto-hides while a fullscreen app covers its display. You can also mute a single session, manage queued messages, scroll back through older history, and paste or drag files into the composer.
 
 **Requires DeepSeek Harness Desktop on Windows.** The first run downloads approximately 100 MB if a compatible Electron runtime is unavailable.
 
@@ -37,6 +37,7 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
   - Real-time updates through long polling (`/dsh-session-overlay-7340/card-state`, up to 15s hold);
   - The overlay follows the session currently shown in the main window. Switch sessions in either window and the other follows. You can also archive a session from the overlay, and expand a subagent to see its recent tool calls and results.
 - **Chat and attachments**: start a session, send text and attach files. Paste screenshots or drag files in from Explorer, then preview or remove them before sending. Enter sends and Shift+Enter inserts a newline.
+- **Local and private**: the overlay talks to DSH only over `127.0.0.1` with a one-shot token generated on each launch; it makes no network requests beyond DSH itself and the local loopback.
 - **Unread result reminders**: completion and failure notices survive a DSH restart. Unread completions clear when you reach the latest reply in the main window or in the expanded overlay.
 - **Fully interactive**: drag the title bar to move, drag window edges to resize. An early version tried click-through, but it conflicts with drag/resize (once the pointer leaves, no events arrive and resizing only moves a few pixels), so it was removed — the overlay now always receives mouse input.
 - **Pause and automatic display**: pause automatic display for 30 minutes or resume it in *Settings → Session overlay*. With DSH in the background, the overlay can show automatically, only during an active task, or only when a question or approval is pending.
@@ -84,7 +85,7 @@ npm pack --dry-run    # inspect the published contents (prepack bundles automati
 - Questions and approvals share the pending queue with the main DSH UI. Multiple pending requests in one session are handled one after another.
 - The overlay always receives mouse input: the desktop area it covers cannot be clicked through to the window below (the price of reliable dragging/resizing).
 - Fullscreen is detected by "the foreground window covers its display", so a few borderless maximized windows may be treated as fullscreen.
-- New Electron installs use `$DSH_HOME/dsh-session-overlay/electron`. An existing complete runtime can still be reused.
+- Windows desktop only; a newly downloaded Electron runtime is about 100 MB and lives in `$DSH_HOME/dsh-session-overlay/electron`. An existing complete runtime can still be reused.
 
 ## License
 
