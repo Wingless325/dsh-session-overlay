@@ -17,9 +17,7 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
   let epoch = 0;
   let mode = 'off';
   const notified = new Set();
-  const importantPauses = [];
   let enabledAt = 0;
-  let currentPause;
 
   function selectedMode(state) {
     return state.notificationMode ?? (state.followNotifications === true ? 'followed' : 'off');
@@ -43,50 +41,32 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
           startedAt: Number.isFinite(task.startedAt) ? task.startedAt : 0,
           followedAt: Date.now(),
           question: questionKey(task),
-          pauses: currentPause ? [currentPause] : [],
         }
       : undefined;
     if (mode !== 'important') restart();
   }
 
   function refreshSettings() {
-    const state = settings();
-    const now = Date.now();
-    if (state.pauseUntil) {
-      if (!currentPause || currentPause.until <= now) {
-        currentPause = { from: now, until: state.pauseUntil };
-        followed?.pauses.push(currentPause);
-        importantPauses.push(currentPause);
-      } else currentPause.until = state.pauseUntil;
-    } else if (currentPause) {
-      currentPause.until = Math.min(currentPause.until, now);
-      currentPause = undefined;
-    }
-    const next = selectedMode(state);
+    const next = selectedMode(settings());
     if (next === mode) return;
     mode = next;
-    enabledAt = now;
-    importantPauses.splice(0, importantPauses.length, ...(currentPause ? [currentPause] : []));
+    enabledAt = Date.now();
     restart();
   }
 
   function report(kind, task, approvalId) {
     const current = settings();
-    if (selectedMode(current) === 'off' || current.pauseUntil || isMuted(task.sessionId) ||
+    if (selectedMode(current) === 'off' || isMuted(task.sessionId) ||
       ((kind === 'done' || kind === 'error') && task.finishedAt && isMuted(task.sessionId, task.finishedAt))) return;
     const titles = mode === 'important'
       ? { approval: '待授权', question: '待回答', error: '任务运行失败' }
-      : { done: '关注任务已完成', error: '关注任务运行失败', question: '关注任务需要你回答' };
+      : { approval: '关注任务需要授权', done: '关注任务已完成', error: '关注任务运行失败', question: '关注任务需要你回答' };
     const title = titles[kind];
     if (!title) return;
     const name = String(task.lastUser || '').replace(/\s+/g, ' ').trim().slice(0, 90);
     notify({ title, body: current.privacy ? '' : name || '打开 DeepSeek Harness 查看。' },
       { sessionId: task.sessionId, ...(kind === 'question' ? { question: true } :
         kind === 'approval' ? { approvalId } : { outcomeId: task.outcomeId, phase: kind }) });
-  }
-
-  function wasPaused(time, pauses) {
-    return pauses.some(({ from, until }) => time >= from && time < until);
   }
 
   function reportOnce(kind, task, id) {
@@ -97,16 +77,20 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
     report(kind, task, kind === 'approval' ? id : undefined);
   }
 
+  function reportApprovals(task) {
+    for (const approval of task.approvals ?? []) {
+      if (typeof approval.id === 'string') reportOnce('approval', task, approval.id);
+    }
+  }
+
   function reportImportant(snapshot, results) {
     for (const task of snapshot.tasks) {
-      for (const approval of task.approvals ?? []) {
-        if (typeof approval.id === 'string') reportOnce('approval', task, approval.id);
-      }
+      reportApprovals(task);
       const question = questionKey(task);
       if (question !== undefined) reportOnce('question', task, question);
     }
     for (const result of results) {
-      if (result.phase === 'error' && result.outcomeId && result.finishedAt >= enabledAt && !wasPaused(result.finishedAt, importantPauses)) {
+      if (result.phase === 'error' && result.outcomeId && result.finishedAt >= enabledAt) {
         reportOnce('error', result, result.outcomeId);
       }
     }
@@ -142,7 +126,6 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
       followed = undefined;
       const terminal = run.result;
       if (terminal && terminal.finishedAt >= Math.max(run.followedAt, enabledAt) &&
-        !wasPaused(terminal.finishedAt, run.pauses) &&
         (terminal.phase === 'done' || terminal.phase === 'error')) {
         reportOnce(terminal.phase, terminal, terminal.outcomeId ?? terminal.finishedAt);
       }
@@ -150,6 +133,7 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
     }
     run.runId ??= active.runId;
     run.startedAt ||= active.startedAt || 0;
+    reportApprovals(active);
     const question = questionKey(active);
     if (question !== undefined && question !== run.question) reportOnce('question', active, question);
     run.question = question;

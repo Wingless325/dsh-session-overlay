@@ -200,7 +200,7 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
       'section',
       { style: { display: 'grid', gap: 12, color: 'var(--dsw-alias-label-primary, inherit)' } },
       h('h2', { style: { fontSize: 16, margin: 0, fontWeight: 600 } }, '浮窗显示'),
-      h('p', { style: { margin: 0, color: alternate } }, '主窗口退到后台时，浮窗按所选模式自动显示。暂停期间可用快捷键手动唤回。'),
+      h('p', { style: { margin: 0, color: alternate } }, '主窗口退到后台时，浮窗按所选模式自动显示。暂停期间可用快捷键手动唤回，Windows 通知仍按各自设置发送。'),
       h('div', { style: rowStyle },
         h('p', { role: 'status', style: { margin: 0, color: alternate } }, visibilityText ?? '浮窗状态暂不可用'),
         button('找回浮窗', () => void saveUpdate({ recoverWindow: true }, '浮窗已移回屏幕可见区域。'), busyActions),

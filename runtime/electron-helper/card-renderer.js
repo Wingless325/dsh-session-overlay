@@ -188,7 +188,8 @@ function submission(id) {
     try {
       const saved = JSON.parse(localStorage.getItem('dsh-card-send:' + id) || 'null');
       if (saved && typeof saved.original === 'string' && typeof saved.text === 'string' &&
-        typeof saved.requestId === 'string' && Array.isArray(saved.receipts) && saved.receipts.length) retry = saved;
+        typeof saved.requestId === 'string' && /^[a-f0-9-]{36}$/i.test(saved.requestId) &&
+        Array.isArray(saved.receipts) && saved.receipts.every((id) => typeof id === 'string')) retry = saved;
     } catch {
       // An unreadable retry record does not affect the draft.
     }
@@ -800,7 +801,8 @@ function updateComposer() {
   draft.placeholder = selected ? '继续这段对话…' : '选择会话以继续对话';
   targetLabel.textContent = selected ? '发送到 ' + sessionTitle(selected) : '请选择会话';
   targetLabel.title = targetLabel.textContent;
-  const sending = selected && submission(sessionId).sending;
+  const state = selected ? submission(sessionId) : undefined;
+  const sending = state?.sending;
   const files = draftAttachments(sessionId);
   const checkingFiles = selected && (submission(sessionId).checkingFiles ||
     (typeof bridge.checkFiles === 'function' && submission(sessionId).verifyFiles));
@@ -809,6 +811,7 @@ function updateComposer() {
     !selected ||
     switchingSession ||
     sending ||
+    (reading && Boolean(state?.retry)) ||
     picking ||
     checkingFiles ||
     files.some((file) => file.expired) ||
@@ -1629,8 +1632,15 @@ function applySnapshot(snapshot) {
   const state = submission(sessionId);
   state.observed = new Map(snapshot.submissions || []);
   const retry = state.retry;
-  if (!state.sending && retry && ['started', 'queued'].includes(state.observed.get(retry.requestId))) {
-    acceptSubmission(sessionId, state, retry.requestId, retry.original);
+  if (!state.sending && retry) {
+    const outcome = state.observed.get(retry.requestId);
+    if (outcome === 'started' || outcome === 'queued') {
+      acceptSubmission(sessionId, state, retry.requestId, retry.original);
+    } else if (outcome === 'discarded') {
+      state.retry = undefined;
+      storeDraftItem('dsh-card-send:' + sessionId, undefined);
+      state.error = '排队消息已取消，可以重新发送';
+    }
   }
   for (const id of state.queued) {
     const outcome = state.observed.get(id);
@@ -1835,7 +1845,7 @@ async function markOutcomesRead(body, ids) {
 }
 
 function reviewVisibleCompletions() {
-  if (!visible || !expanded || document.hidden || reading || !sessionId || queueDialog.open ||
+  if (!visible || !expanded || document.hidden || reading || !sessionId || document.querySelector('dialog[open]') ||
     outcomeReviewOnly || !displayedCompletions.length) return;
   const view = transcript.getBoundingClientRect();
   const ids = displayedCompletions.flatMap(([outcomeId, replyId]) => {
@@ -2303,7 +2313,7 @@ function acceptSubmission(id, state, requestId, original) {
   storeDraftItem('dsh-card-send:' + id, undefined);
   const outcome = state.observed.get(requestId);
   if (!outcome || outcome === 'queued') state.queued.add(requestId);
-  if (outcome === 'discarded') state.error = '排队消息已取消';
+  state.error = outcome === 'discarded' ? '排队消息已取消' : undefined;
   if (draftValue(id) === original) {
     saveDraft(id, '');
     if (sessionId === id) draft.value = '';
@@ -2330,7 +2340,7 @@ async function submit(event) {
   const same = state.retry?.text === text && JSON.stringify(state.retry.receipts) === JSON.stringify(receipts);
   const requestId = same ? state.retry.requestId : crypto.randomUUID();
   state.retry = { text, requestId, receipts, original };
-  storeDraftItem('dsh-card-send:' + id, receipts.length ? state.retry : undefined);
+  storeDraftItem('dsh-card-send:' + id, state.retry);
   state.error = undefined;
   state.sending = true;
   updateComposer();
@@ -2537,6 +2547,9 @@ for (const [key, group] of Object.entries(progressGroups)) {
 }
 document.getElementById('outcome-close').addEventListener('click', () => outcomeDialog.close());
 outcomeDialog.addEventListener('close', () => { outcomeReadSerial += 1; });
+document.addEventListener('close', (event) => {
+  if (event.target instanceof HTMLDialogElement) requestAnimationFrame(reviewVisibleCompletions);
+}, true);
 transcript.addEventListener('pointerdown', () => { outcomeReviewOnly = false; });
 transcript.addEventListener('wheel', () => { outcomeReviewOnly = false; }, { passive: true });
 transcript.addEventListener('keydown', () => { outcomeReviewOnly = false; });

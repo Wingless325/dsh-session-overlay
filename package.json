@@ -39,7 +39,7 @@
   "scripts": {
     "bundle": "tsdown",
     "watch": "tsdown --watch",
-    "test": "node scripts/smoke.mjs && node --experimental-strip-types scripts/bridge-smoke.mjs && node --experimental-strip-types scripts/desktop-smoke.mjs",
+    "test": "node scripts/smoke.mjs && node --experimental-strip-types scripts/bridge-smoke.mjs && node --experimental-strip-types scripts/desktop-smoke.mjs && node scripts/notification-smoke.mjs",
     "check": "npm run bundle && npm test",
     "prepack": "npm run bundle"
   },
