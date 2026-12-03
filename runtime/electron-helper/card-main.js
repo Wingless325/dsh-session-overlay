@@ -1,10 +1,11 @@
 'use strict';
 
-const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Notification, screen, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, nativeImage, Notification, screen, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
 const { createBridge } = require('./main/bridge.js');
+const { createAttachmentStager } = require('./main/attachments.js');
 const { createCardWindows } = require('./main/card.js');
 const { createDisplaySettings } = require('./main/display-settings.js');
 const { createReopenShortcut } = require('./main/shortcut.js');
@@ -212,6 +213,13 @@ app.whenReady().then(() => {
     clipboard.writeText(text);
     return true;
   });
+  const attachments = createAttachmentStager({
+    tempPath: app.getPath('temp'),
+    nativeImage,
+    upload: (sessionId, file) => request('card-upload', undefined, { sessionId, file }, 125_000),
+  });
+  handle('dsh-card:drop-files', attachments.addFiles);
+  handle('dsh-card:paste-image', attachments.pasteImage);
   ipcMain.handle('dsh-card:pick-files', async (event, sessionId) => {
     if (!card.owns(event.senderFrame)) throw new Error('会话浮窗已关闭');
     const owner = BrowserWindow.fromWebContents(event.sender);
@@ -220,15 +228,7 @@ app.whenReady().then(() => {
       properties: ['openFile', 'multiSelections'],
     });
     if (selection.canceled) return [];
-    const results = [];
-    for (const file of selection.filePaths) {
-      try {
-        results.push(await request('card-upload', undefined, { sessionId, file }, 125_000));
-      } catch {
-        results.push({ ok: false, message: '无法添加 ' + path.basename(file) });
-      }
-    }
-    return results;
+    return attachments.addFiles(sessionId, selection.filePaths);
   });
   handle('dsh-card:queue', (session) => request('card-queue', { session }));
   handle('dsh-card:withdraw', (body) => request('card-queue', undefined, body));

@@ -1,6 +1,34 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+let dropped;
+let pasted;
+
+function captureDrop(event) {
+  if (!event.isTrusted || !event.target?.closest?.('#composer')) return;
+  if (!event.dataTransfer?.files.length) return;
+  const paths = [];
+  for (const file of event.dataTransfer.files) {
+    const filePath = webUtils.getPathForFile(file);
+    if (filePath) paths.push(filePath);
+  }
+  dropped = paths;
+  setTimeout(() => { if (dropped === paths) dropped = undefined; }, 0);
+}
+
+function capturePaste(event) {
+  if (!event.isTrusted || event.target?.id !== 'draft') return;
+  const image = Array.from(event.clipboardData?.items ?? [])
+    .find((item) => item.kind === 'file' && /^image\/(?:png|jpeg|gif|webp)$/.test(item.type))?.getAsFile();
+  if (!image) return;
+  pasted = image;
+  setTimeout(() => { if (pasted === image) pasted = undefined; }, 0);
+}
+
+window.addEventListener('drop', captureDrop, true);
+window.addEventListener('paste', capturePaste, true);
+
 
 contextBridge.exposeInMainWorld('cardBridge', {
   sessions: (focus, selection) => ipcRenderer.invoke('dsh-card:sessions', focus, selection),
@@ -19,6 +47,19 @@ contextBridge.exposeInMainWorld('cardBridge', {
   readOutcome: (body) => ipcRenderer.invoke('dsh-card:read-outcome', body),
   newSession: (sessionId) => ipcRenderer.invoke('dsh-card:new-session', sessionId),
   pickFiles: (sessionId) => ipcRenderer.invoke('dsh-card:pick-files', sessionId),
+  dropFiles: (sessionId) => {
+    const paths = dropped;
+    dropped = undefined;
+    if (!paths?.length) return [{ ok: false, message: '请选择资源管理器里的文件' }];
+    return ipcRenderer.invoke('dsh-card:drop-files', sessionId, paths);
+  },
+  pasteImage: async (sessionId) => {
+    const image = pasted;
+    pasted = undefined;
+    if (!image) return [{ ok: false, message: '剪贴板图片不可用' }];
+    if (image.size > 32 * 1024 * 1024) return [{ ok: false, message: '截图超过 32 MB，请缩小后再粘贴' }];
+    return ipcRenderer.invoke('dsh-card:paste-image', sessionId, image.type, new Uint8Array(await image.arrayBuffer()));
+  },
   image: (query) => ipcRenderer.invoke('dsh-card:image', query),
   copyToolError: (text) => ipcRenderer.invoke('dsh-card:copy-tool-error', text),
   queue: (session) => ipcRenderer.invoke('dsh-card:queue', session),

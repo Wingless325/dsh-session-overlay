@@ -26,6 +26,7 @@ const queueDialog = document.getElementById('queue-dialog');
 const queueItems = document.getElementById('queue-items');
 const queueStatus = document.getElementById('queue-status');
 const draft = document.getElementById('draft');
+const composer = document.getElementById('composer');
 const send = document.getElementById('send');
 const newSessionButton = document.getElementById('new-session');
 const pickFilesButton = document.getElementById('pick-files');
@@ -113,7 +114,7 @@ let refreshTimer;
 let interactionTimer;
 let pendingInteraction;
 let presentedInteraction;
-let interactionSending = false;
+const interactionSubmissions = new Map();
 let interactionAutoOpen;
 let questionInputs = [];
 let pollTimer;
@@ -125,6 +126,7 @@ let selectionRevision;
 let switchingSession = false;
 let sessionSwitchFailure;
 let creatingSession = false;
+let newSessionFeedback;
 let connected;
 let sessionServiceOffline = false;
 let desktopWindow = 'visible';
@@ -226,7 +228,7 @@ function draftAttachments(id) {
 
 function saveAttachments(id, files) {
   stagedFiles.set(id, files);
-  storeDraftItem('dsh-card-files:' + id, files.length ? files.map(({ receiptId, name }) => ({ receiptId, name })) : undefined);
+  storeDraftItem('dsh-card-files:' + id, files.length ? files.map(({ receiptId, name, size }) => ({ receiptId, name, size })) : undefined);
 }
 
 async function verifyAttachments(id) {
@@ -279,6 +281,14 @@ function setStatus(text, isError = false) {
 }
 
 function updateStatus() {
+  if (sessionId && submission(sessionId).restoringQueue) {
+    setStatus('正在撤回到草稿');
+    return;
+  }
+  if (newSessionFeedback) {
+    setStatus(newSessionFeedback, true);
+    return;
+  }
   if (!sessionId) {
     setStatus(sessions.length ? '请选择要继续的会话' : connected ? '暂无会话' : '正在连接');
     return;
@@ -576,7 +586,15 @@ function requestDraftRestore(panel, item) {
 
 async function withdrawQueued(panel, itemId, restoreItem) {
   if (queuePanel !== panel || panel.withdrawing) return;
-  if (restoreItem && mergeRestoredDraft(draftValue(panel.sessionId), restoreItem.text).length > draft.maxLength) {
+  const id = panel.sessionId;
+  const state = restoreItem ? submission(id) : undefined;
+  if (state?.sending || state?.restoringQueue) {
+    panel.feedback = '草稿正在提交，请稍后撤回';
+    panel.error = true;
+    renderQueue(panel);
+    return;
+  }
+  if (restoreItem && mergeRestoredDraft(draftValue(id), restoreItem.text).length > draft.maxLength) {
     panel.feedback = '合并后超过草稿字数上限，请先整理现有草稿';
     panel.error = true;
     renderQueue(panel);
@@ -589,9 +607,12 @@ async function withdrawQueued(panel, itemId, restoreItem) {
   panel.feedback = '';
   panel.error = false;
   panel.readError = false;
+  if (state) {
+    state.restoringQueue = true;
+    if (sessionId === id) updateComposer();
+  }
   renderQueue(panel);
   try {
-    const id = panel.sessionId;
     const result = await bridge.withdraw({ sessionId: id, itemId, ...(restoreItem ? {
       restoreText: restoreItem.text, restoreAttachments: restoreItem.attachments,
     } : {}) });
@@ -610,7 +631,12 @@ async function withdrawQueued(panel, itemId, restoreItem) {
   } catch (error) {
     panel.feedback = error.message || '撤回失败';
     panel.error = true;
+    if (state && queuePanel !== panel) state.error = panel.feedback;
   } finally {
+    if (state) {
+      state.restoringQueue = false;
+      if (sessionId === id) updateComposer();
+    }
     if (queuePanel === panel) {
       panel.withdrawing = undefined;
       renderQueue(panel);
@@ -794,14 +820,16 @@ function updateComposer() {
   const switchMessage = sessionSwitchFailure?.message ?? '';
   if (sessionSwitchMessage.textContent !== switchMessage) sessionSwitchMessage.textContent = switchMessage;
   const selected = sessions.find((session) => session.id === sessionId);
+  const state = selected ? submission(sessionId) : undefined;
+  const restoring = Boolean(state?.restoringQueue);
   draft.disabled = !selected;
+  draft.readOnly = restoring;
   sessionMute.hidden = !selected || typeof bridge.setSessionMute !== 'function';
   if (!sessionMute.hidden) paintMuteButton(sessionMute, sessionId);
-  queueOpen.disabled = !selected || switchingSession || typeof bridge.queue !== 'function' || typeof bridge.withdraw !== 'function';
+  queueOpen.disabled = !selected || switchingSession || restoring || typeof bridge.queue !== 'function' || typeof bridge.withdraw !== 'function';
   draft.placeholder = selected ? '继续这段对话…' : '选择会话以继续对话';
   targetLabel.textContent = selected ? '发送到 ' + sessionTitle(selected) : '请选择会话';
   targetLabel.title = targetLabel.textContent;
-  const state = selected ? submission(sessionId) : undefined;
   const sending = state?.sending;
   const files = draftAttachments(sessionId);
   const checkingFiles = selected && (submission(sessionId).checkingFiles ||
@@ -811,6 +839,7 @@ function updateComposer() {
     !selected ||
     switchingSession ||
     sending ||
+    restoring ||
     (reading && Boolean(state?.retry)) ||
     picking ||
     checkingFiles ||
@@ -819,7 +848,7 @@ function updateComposer() {
     draft.value.length > draft.maxLength ||
     (!draft.value.trim() && !files.length);
   pickFilesButton.disabled =
-    !selected || switchingSession || picking || sending || typeof bridge.pickFiles !== 'function';
+    !selected || switchingSession || restoring || picking || sending || typeof bridge.pickFiles !== 'function';
   pickFilesButton.textContent = picking ? '添加中' : '附件';
   renderDraftFiles(files, Boolean(sending || picking));
   updateDesktopStatus();
@@ -831,7 +860,7 @@ function updateComposer() {
 }
 
 function renderDraftFiles(files, disabled) {
-  const signature = JSON.stringify([sessionId, files, disabled]);
+  const signature = JSON.stringify([sessionId, files.map(({ receiptId, expired }) => [receiptId, expired]), disabled]);
   if (draftFiles.dataset.signature === signature) return;
   draftFiles.dataset.signature = signature;
   draftFiles.hidden = !files.length;
@@ -839,8 +868,17 @@ function renderDraftFiles(files, disabled) {
     ...files.map((file) => {
       const chip = node('span', 'draft-file');
       chip.dataset.expired = String(Boolean(file.expired));
-      const label = node('span', '', file.name + (file.expired ? '（已失效）' : ''));
-      label.title = label.textContent;
+      const label = node('button', 'draft-file-preview');
+      label.type = 'button';
+      label.title = '预览 ' + file.name;
+      if (file.preview?.kind === 'image') {
+        const thumbnail = node('img', 'draft-thumbnail');
+        thumbnail.src = file.preview.src;
+        thumbnail.alt = '';
+        label.append(thumbnail);
+      }
+      label.append(node('span', 'draft-file-name', file.name + (file.expired ? '（已失效）' : '')));
+      label.addEventListener('click', () => showAttachmentPreview(file.name, file.preview, file.size));
       const remove = node('button', '', '×');
       remove.type = 'button';
       remove.disabled = disabled;
@@ -856,15 +894,20 @@ function renderDraftFiles(files, disabled) {
   );
 }
 
-async function pickAttachments() {
+function pickAttachments() {
+  if (!pickFilesButton.disabled) void addDraftAttachments((id) => bridge.pickFiles(id));
+}
+
+async function addDraftAttachments(load) {
   const id = sessionId;
-  if (!id || pickFilesButton.disabled) return;
+  if (!id || draft.disabled || switchingSession) return;
   const state = submission(id);
+  if (state.sending || state.picking || state.restoringQueue) return;
   state.picking = true;
   state.error = undefined;
   updateComposer();
   try {
-    const results = await bridge.pickFiles(id);
+    const results = await load(id);
     const ready = results.filter((item) => item?.ok && item.receiptId);
     if (ready.length) saveAttachments(id, [...draftAttachments(id), ...ready]);
     const firstFailure = results.find((item) => item?.ok === false);
@@ -880,24 +923,29 @@ async function pickAttachments() {
 async function startNewSession() {
   if (newSessionButton.disabled) return;
   const cycle = minimizeCycle;
+  const origin = sessionId;
   creatingSession = true;
+  newSessionFeedback = undefined;
   updateComposer();
   try {
-    const result = await bridge.newSession(sessionId);
+    const result = await bridge.newSession(origin);
     if (!result?.ok || !result.sessionId) throw new Error(result?.message || '新建会话失败');
     if (!visible || !expanded || cycle !== minimizeCycle) return;
     if (!sessions.some((item) => item.id === result.sessionId)) {
       sessions = [{ id: result.sessionId, lastUser: '新会话', phase: 'idle' }, ...sessions];
     }
-    if (result.synced === true) {
-      selectSession(result.sessionId);
-      draft.focus();
+    if (result.synced === true || sessionId === result.sessionId) {
+      if (sessionId === origin || sessionId === result.sessionId) {
+        selectSession(result.sessionId);
+        draft.focus();
+      } else renderSessions();
     } else {
       renderSessions();
-      setStatus('会话已新建，主界面暂未确认切换。', true);
+      if (sessionId === origin) newSessionFeedback = '会话已新建，主界面暂未确认切换。';
     }
   } catch (error) {
-    setStatus(error.message || '新建会话失败', true);
+    if (visible && expanded && cycle === minimizeCycle && sessionId === origin)
+      newSessionFeedback = error.message || '新建会话失败';
   } finally {
     creatingSession = false;
     updateComposer();
@@ -1000,21 +1048,27 @@ function setInteractionStatus(text, error = false) {
 function closeInteraction() {
   if (interactionDialog.open) interactionDialog.close();
   presentedInteraction = undefined;
-  interactionSending = false;
+}
+
+function interactionKey(target) {
+  if (target) return JSON.stringify([target.sessionId, target.key]);
 }
 
 function updateInteraction() {
   interactionOpen.hidden = !pendingInteraction || !interactionConnected;
   interactionOpen.textContent = pendingInteraction?.kind === 'approval' ? '处理授权' : '回答问题';
-  if (presentedInteraction && !interactionSending) {
-    const matches = pendingInteraction?.key === presentedInteraction.key;
-    if (!interactionConnected) {
+  if (presentedInteraction) {
+    const key = interactionKey(presentedInteraction);
+    const matches = interactionKey(pendingInteraction) === key;
+    const sending = interactionSubmissions.get(key) === 'sending';
+    if (sending) setInteractionStatus('正在提交…');
+    else if (!interactionConnected) {
       setInteractionStatus(desktopConnectionMessage() + '，已保留本次填写内容', true);
     } else if (!matches) setInteractionStatus('这条请求已处理或暂不可用', true);
     else if (interactionStatus.textContent.endsWith('已保留本次填写内容')) setInteractionStatus('');
-    for (const button of interactionActions.children) button.disabled = !interactionConnected || !matches;
+    for (const button of interactionActions.children) button.disabled = sending || !interactionConnected || !matches;
   }
-  if (interactionConnected && !outcomeDialog.open && interactionAutoOpen === sessionId && pendingInteraction && !interactionDialog.open && !modelPicker.open) {
+  if (interactionConnected && interactionAutoOpen === sessionId && pendingInteraction && !document.querySelector('dialog[open]')) {
     interactionAutoOpen = undefined;
     openInteraction();
   }
@@ -1027,7 +1081,10 @@ async function watchInteraction(epoch) {
     const result = await bridge.interaction(id);
     if (epoch !== requestEpoch || id !== sessionId) return;
     interactionConnected = result?.ok === true && result.connected !== false;
-    if (interactionConnected) pendingInteraction = result.interaction?.sessionId === id ? result.interaction : undefined;
+    if (interactionConnected) {
+      const target = result.interaction?.sessionId === id ? result.interaction : undefined;
+      pendingInteraction = interactionSubmissions.get(interactionKey(target)) === 'handled' ? undefined : target;
+    }
   } catch {
     if (epoch !== requestEpoch || id !== sessionId) return;
     interactionConnected = false;
@@ -1083,7 +1140,7 @@ function renderQuestion(item, index) {
 
 function openInteraction() {
   const target = pendingInteraction;
-  if (!interactionConnected || !target || target.sessionId !== sessionId || interactionDialog.open || modelPicker.open || outcomeDialog.open) return;
+  if (!interactionConnected || !target || target.sessionId !== sessionId || document.querySelector('dialog[open]')) return;
   presentedInteraction = target;
   questionInputs = [];
   setInteractionStatus('');
@@ -1103,12 +1160,15 @@ function openInteraction() {
     interactionActions.replaceChildren(submitButton);
   }
   interactionDialog.showModal();
+  updateInteraction();
   document.getElementById('interaction-close').focus();
 }
 
 async function submitInteraction(approvalDecision = 'allowed-once') {
   const target = presentedInteraction;
-  if (!interactionConnected || !target || target.key !== pendingInteraction?.key || target.sessionId !== sessionId || interactionSending) return;
+  const key = interactionKey(target);
+  if (!interactionConnected || !target || key !== interactionKey(pendingInteraction) || target.sessionId !== sessionId ||
+      interactionSubmissions.has(key)) return;
   let decision;
   if (target.kind === 'approval') {
     decision = { kind: 'approval', value: approvalDecision };
@@ -1124,21 +1184,25 @@ async function submitInteraction(approvalDecision = 'allowed-once') {
     }
     decision = { kind: 'question', value: { answers } };
   }
-  interactionSending = true;
-  for (const button of interactionActions.children) button.disabled = true;
-  setInteractionStatus('正在提交…');
+  interactionSubmissions.set(key, 'sending');
+  updateInteraction();
   try {
-    const result = await bridge.decide({ sessionId, key: target.key, decision });
+    const result = await bridge.decide({ sessionId: target.sessionId, key: target.key, decision });
     if (!result?.ok) throw new Error(result?.message || 'DSH 未确认处理');
-    if (presentedInteraction === target) {
-      if (pendingInteraction?.key === target.key) pendingInteraction = undefined;
-      closeInteraction();
+    interactionSubmissions.set(key, 'handled');
+    if (interactionSubmissions.size > 64) {
+      const stale = [...interactionSubmissions].find(([id, state]) => id !== key && state === 'handled');
+      if (stale) interactionSubmissions.delete(stale[0]);
+    }
+    if (interactionKey(pendingInteraction) === key) pendingInteraction = undefined;
+    if (interactionKey(presentedInteraction) === key) closeInteraction();
+    if (sessionId === target.sessionId) {
       updateInteraction();
       setStatus('已处理');
     }
   } catch (error) {
-    if (presentedInteraction === target) {
-      interactionSending = false;
+    interactionSubmissions.delete(key);
+    if (interactionKey(presentedInteraction) === key) {
       setInteractionStatus(error.message || '提交失败，请重试', true);
       updateInteraction();
     }
@@ -1352,24 +1416,42 @@ function imageElement(name, load) {
     })
     .catch(fail);
   button.addEventListener('click', () => {
-    if (!image.naturalWidth) return;
-    let preview = document.getElementById('image-preview');
-    if (!preview) {
-      preview = node('dialog');
-      preview.id = 'image-preview';
-      preview.setAttribute('aria-label', '图片预览');
-      document.body.append(preview);
-    }
-    const original = node('img');
-    original.src = image.src;
-    original.alt = name;
-    const close = node('button', '', '关闭图片');
-    close.type = 'button';
-    close.addEventListener('click', () => preview.close());
-    preview.replaceChildren(close, original);
-    preview.showModal();
+    if (image.naturalWidth) showAttachmentPreview(name, { kind: 'image', src: image.src });
   });
   return button;
+}
+
+function showAttachmentPreview(name, contents, bytes) {
+  let preview = document.getElementById('image-preview');
+  if (!preview) {
+    preview = node('dialog');
+    preview.id = 'image-preview';
+    preview.setAttribute('aria-labelledby', 'attachment-preview-title');
+    document.body.append(preview);
+  }
+  if (preview.open) return;
+  const title = node('strong', 'attachment-preview-title', name);
+  title.id = 'attachment-preview-title';
+  title.title = name;
+  const close = node('button', '', '关闭');
+  close.type = 'button';
+  close.addEventListener('click', () => preview.close());
+  const header = node('header', 'attachment-preview-header');
+  header.append(title, close);
+  preview.replaceChildren(header);
+  if (contents?.kind === 'image') {
+    const image = node('img');
+    image.src = contents.src;
+    image.alt = name;
+    image.addEventListener('error', () => image.replaceWith(node('p', 'attachment-preview-detail', '图片暂不可预览')), { once: true });
+    preview.append(image);
+  } else if (contents?.kind === 'text') {
+    preview.append(node('pre', 'attachment-preview-text', (contents.text || '空文件') + (contents.truncated ? '\n…' : '')));
+  } else {
+    const size = Number.isSafeInteger(bytes) && bytes >= 0 ? bytes.toLocaleString('zh-CN') + ' 字节' : '';
+    preview.append(node('p', 'attachment-preview-detail', size || '附件内容暂不可预览'));
+  }
+  preview.showModal();
 }
 
 async function readImage(query) {
@@ -2273,6 +2355,7 @@ function restart() {
 
 function selectSession(id) {
   if (id === sessionId) return;
+  newSessionFeedback = undefined;
   closeModelPicker();
   closeInteraction();
   closeQueue();
@@ -2336,6 +2419,7 @@ async function submit(event) {
   const state = submission(id);
   if (state.sending || state.picking) return;
   const original = draft.value;
+  newSessionFeedback = undefined;
   saveDraft(id, original);
   const same = state.retry?.text === text && JSON.stringify(state.retry.receipts) === JSON.stringify(receipts);
   const requestId = same ? state.retry.requestId : crypto.randomUUID();
@@ -2480,7 +2564,28 @@ interactionForm.addEventListener('submit', (event) => {
 newSessionButton.disabled = typeof bridge.newSession !== 'function';
 newSessionButton.addEventListener('click', () => void startNewSession());
 pickFilesButton.addEventListener('click', () => void pickAttachments());
-document.getElementById('composer').addEventListener('submit', submit);
+composer.addEventListener('submit', submit);
+composer.addEventListener('dragover', (event) => {
+  if (!bridge.dropFiles || !Array.from(event.dataTransfer?.types ?? []).includes('Files')) return;
+  event.preventDefault();
+  composer.dataset.dropActive = String(!pickFilesButton.disabled);
+  event.dataTransfer.dropEffect = pickFilesButton.disabled ? 'none' : 'copy';
+});
+composer.addEventListener('dragleave', (event) => {
+  if (!composer.contains(event.relatedTarget)) delete composer.dataset.dropActive;
+});
+composer.addEventListener('drop', (event) => {
+  delete composer.dataset.dropActive;
+  if (!event.dataTransfer?.files.length) return;
+  event.preventDefault();
+  if (event.isTrusted && bridge.dropFiles && !pickFilesButton.disabled) void addDraftAttachments((id) => bridge.dropFiles(id));
+});
+draft.addEventListener('paste', (event) => {
+  if (!event.isTrusted || !bridge.pasteImage || !Array.from(event.clipboardData?.items ?? [])
+    .some((item) => item.kind === 'file' && /^image\/(?:png|jpeg|gif|webp)$/.test(item.type))) return;
+  event.preventDefault();
+  if (!pickFilesButton.disabled) void addDraftAttachments((id) => bridge.pasteImage(id));
+});
 modelTrigger.addEventListener('click', () => void openModelPicker());
 document.getElementById('model-close').addEventListener('click', closeModelPicker);
 modelPicker.addEventListener('cancel', (event) => {
@@ -2499,7 +2604,13 @@ modelOptions.addEventListener('keydown', (event) => {
 modelApply.addEventListener('click', () => void applyModelChoice());
 draft.addEventListener('input', () => {
   if (sessionId) {
-    submission(sessionId).error = undefined;
+    const state = submission(sessionId);
+    if (state.restoringQueue) {
+      draft.value = draftValue(sessionId);
+      return;
+    }
+    newSessionFeedback = undefined;
+    state.error = undefined;
     saveDraft(sessionId, draft.value);
   }
   updateComposer();
@@ -2507,7 +2618,7 @@ draft.addEventListener('input', () => {
 draft.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    document.getElementById('composer').requestSubmit();
+    composer.requestSubmit();
   }
 });
 document.getElementById('open').addEventListener('click', () => openHost());

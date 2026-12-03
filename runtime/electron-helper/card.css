@@ -1087,3 +1087,43 @@ button.media-image {
   font-size: 16px;
   padding-inline: 8px;
 }
+
+#composer[data-drop-active='true'] {
+  outline: 1px dashed var(--accent);
+  outline-offset: -2px;
+}
+.draft-file .draft-file-preview {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  text-align: left;
+}
+.draft-file .draft-file-name { min-width: 0; }
+.draft-thumbnail {
+  flex: none;
+  width: 28px;
+  height: 22px;
+  object-fit: contain;
+}
+.attachment-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: min(72vw, 720px);
+}
+.attachment-preview-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-preview-text {
+  max-width: min(72vw, 720px);
+  max-height: 68vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.attachment-preview-detail { opacity: 0.8; }

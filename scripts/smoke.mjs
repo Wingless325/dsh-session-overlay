@@ -48,6 +48,7 @@ const helperFiles = [
   'main/shortcut.js',
   'main/display-settings.js',
   'main/bridge.js',
+  'main/attachments.js',
   'main/watch-desktop.ps1',
   'host-liveness.js',
   'range.js',
