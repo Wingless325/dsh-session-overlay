@@ -4,7 +4,7 @@
 
 DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH、把主窗口收进托盘、或切到别的应用时，都显示一条进度条；展开后能看到当前会话在做什么（思考、分析、写入、调用、审批、提问、子代理），直接发消息、发图片文件、处理授权；窗口可拖动、可缩放，两种形态各自记住尺寸；浮窗可固定在某块屏幕，只有那块屏全屏时才自动隐藏，快捷键随时显隐；还能静音单个会话、管理排队消息、回看更早的记录；可直接粘贴截图或把文件拖进浮窗一起发送。**
 
-**仅支持 Windows 上的 DeepSeek Harness 桌面端。** 首次运行如果本机没有可复用的 Electron，浮窗会下载约 100 MB 的运行时。
+**仅支持 Windows 上的 DeepSeek Harness 桌面端。** 首次运行如果本机没有可复用的 Electron，浮窗会下载约 150 MB 的运行时（解压后约 350 MB），原因见[为什么需要 Electron](#为什么需要下载-electron约-150-mb)。
 
 > 窗口与事件代码基于 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，采用 MIT 许可证。
 
@@ -47,6 +47,28 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH、把主窗口�
 - **处理待办**：在浮窗里回答问题，或对 DSH 当前展示的工具授权选择「允许一次」或「拒绝」。
 - **任务与模型**：停止当前会话正在运行的回合，或单独调整当前模型的思考强度。
 
+
+## 为什么需要下载 Electron（约 150 MB）
+
+浮窗是一个独立窗口，必须有它自己的窗口进程。Windows 上能开「透明 + 无边框 + 置顶 + 可拖动缩放」窗口的选型本来就不多：
+
+| 方案 | 运行时体积 | 代价 |
+| --- | --- | --- |
+| **Electron**（当前） | 压缩包约 150 MB，解压约 350 MB | 透明窗、渲染、DevTools 全套现成 |
+| WebView2 + Win32/WPF 壳 | 基本为 0（Win11 自带 Edge 运行时） | 窗口层、透明命中、桥接全部要重写 |
+| WPF 纯原生 | 依赖 .NET（Win11 自带） | UI 得用 XAML 重画，不再是 HTML |
+| Tauri | 小（复用 WebView2） | 换技术栈（Rust 壳 + WebView 桥） |
+
+这项目从 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 改来，沿用了它已有的 Electron 透明窗壳、`card.html`/`card.css`/渲染器与桥协议，所以先选 Electron：**用体积换开发速度与渲染一致性**。想把这 350 MB 省掉，正确路线是用 WebView2 重写窗口层，那是一次重构，不是改配置。
+
+而且运行时不一定会下载。启动时按顺序查找：
+
+1. `$DSH_HOME/dsh-session-overlay/electron/win32-x64-<version>/`（本插件自己的缓存）
+2. `$DSH_HOME/electron/`（旧版共享缓存）
+3. 环境变量 `DSH_PET_ELECTRON_PATH` 指定的可执行文件
+
+找到完整可用的 Electron 就直接复用，只有都没有时才下载 45.5.0。多数从旧版本升级上来的机器会命中第 2 条，实际不产生下载。
+
 ## 安装
 
 ```bash
@@ -87,7 +109,7 @@ npm pack --dry-run    # 检查发布内容（prepack 会自动 bundle）
 - 提问和授权与 DSH 主界面的待处理队列同步。同一会话有多条待处理请求时，依次处理。
 - 浮窗始终接收鼠标：它覆盖的那块桌面区域点不到下面的窗口（这是移除穿透换来的拖动/缩放可靠性）。
 - 全屏判定看“前台窗口是否盖满显示器”，个别无边框最大化窗口可能被当作全屏。
-- 仅支持 Windows 桌面端；新下载的 Electron 运行时约 100 MB，装在 `$DSH_HOME/dsh-session-overlay/electron`，已有完整运行时可以继续复用。
+- 仅支持 Windows 桌面端；新下载的 Electron 运行时压缩包约 150 MB（解压后约 350 MB），装在 `$DSH_HOME/dsh-session-overlay/electron`，已有完整运行时可以继续复用。
 
 ## License
 

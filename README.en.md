@@ -2,7 +2,7 @@
 
 A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or when another app has focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, questions, subagents), send messages, images and files, and answer approvals; drag or resize the window, each mode remembers its own size, pin it to a display, and toggle it with a shortcut. It auto-hides while a fullscreen app covers its display. You can also mute a single session, manage queued messages, scroll back through older history, and paste or drag files into the composer.
 
-**Requires DeepSeek Harness Desktop on Windows.** The first run downloads approximately 100 MB if a compatible Electron runtime is unavailable.
+**Requires DeepSeek Harness Desktop on Windows.** The first run downloads approximately 150 MB (about 350 MB unpacked) if no compatible Electron runtime is available — see [Why it needs Electron](#why-it-needs-electron-about-150-mb).
 
 > Window and event code is based on [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet), under the MIT License.
 
@@ -45,6 +45,28 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 - **Pending work**: answer questions from the overlay, or choose "allow once" / "deny" for the tool approval DSH is showing.
 - **Task and model**: stop the running turn of the current session, or adjust the current model's thinking effort.
 
+
+## Why it needs Electron (about 150 MB)
+
+The overlay is a separate window and needs its own window process. On Windows the choices for a transparent, frameless, always-on-top, draggable and resizable window are limited:
+
+| Option | Runtime size | Cost |
+| --- | --- | --- |
+| **Electron** (current) | ~150 MB compressed, ~350 MB unpacked | Transparent window, rendering and DevTools come ready-made |
+| WebView2 + Win32/WPF shell | Essentially 0 (Edge runtime ships with Windows 11) | Window layer, transparent hit-testing and the bridge all need rewriting |
+| Pure WPF | .NET (ships with Windows 11) | UI must be redrawn in XAML, no more HTML |
+| Tauri | Small (reuses WebView2) | Different stack (Rust shell + WebView bridge) |
+
+The project started from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) and kept its Electron transparent-window shell, `card.html`/`card.css`, renderer and bridge protocol, so Electron came first: **size was traded for development speed and rendering consistency**. Removing the 350 MB means rewriting the window layer with WebView2 — a refactor, not a configuration change.
+
+And the runtime is not always downloaded. On launch it looks for:
+
+1. `$DSH_HOME/dsh-session-overlay/electron/win32-x64-<version>/` (this plugin's cache)
+2. `$DSH_HOME/electron/` (legacy shared cache)
+3. an executable named by `DSH_PET_ELECTRON_PATH`
+
+A complete Electron is reused as-is; 45.5.0 is downloaded only when none is found. Machines upgraded from older versions usually hit option 2 and download nothing.
+
 ## Install
 
 ```bash
@@ -85,7 +107,7 @@ npm pack --dry-run    # inspect the published contents (prepack bundles automati
 - Questions and approvals share the pending queue with the main DSH UI. Multiple pending requests in one session are handled one after another.
 - The overlay always receives mouse input: the desktop area it covers cannot be clicked through to the window below (the price of reliable dragging/resizing).
 - Fullscreen is detected by "the foreground window covers its display", so a few borderless maximized windows may be treated as fullscreen.
-- Windows desktop only; a newly downloaded Electron runtime is about 100 MB and lives in `$DSH_HOME/dsh-session-overlay/electron`. An existing complete runtime can still be reused.
+- Windows desktop only; a newly downloaded Electron runtime is about 150 MB compressed (about 350 MB unpacked) and lives in `$DSH_HOME/dsh-session-overlay/electron`. An existing complete runtime can still be reused.
 
 ## License
 
