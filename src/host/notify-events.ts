@@ -41,7 +41,7 @@ export function shouldNotifySession(session: unknown): boolean {
 }
 
 /** 会话 id（活动门的定时器以它为键）：`header.id` 优先，回落顶层 `id`，都取不到用 'unknown'
- *  （与 index.ts work-status 侧的取法一致）。 */
+ *  */
 export function sessionIdOf(session: unknown): string {
   const s = session as { id?: unknown; header?: { id?: unknown } | null } | null;
   return String(s?.header?.id ?? s?.id ?? 'unknown');
@@ -118,7 +118,7 @@ export function turnEndNotifyKind(kind: string | undefined): 'completed' | 'erro
   return null;
 }
 
-/** ask_user_question 工具名（与 work-status.ts 同源；该工具触发时模型在等用户答复）。 */
+/** ask_user_question 工具名（该工具触发时模型在等用户答复）。 */
 const USER_QUESTION_TOOL = 'ask_user_question';
 
 /** 解析 tool/call 的 arguments（JSON 字符串）→ questions 数组；解析失败或非数组 → null。 */

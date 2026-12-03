@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
 import { desktopReplyTurn } from '../shared/card-reply.ts';
 import { readBody, sendJson } from './http.ts';
+import { authorizeDesktopRoute } from './desktop-auth.ts';
 import type { CardDecision, CardInteraction, InteractionCommand } from '../shared/card-interaction.ts';
 import type { HostContext } from './plugin/context.ts';
 
@@ -27,6 +28,7 @@ export function createCardDesktop(
   let sessionTitle = '';
   let selectionRevision = 0;
   const selectionListeners = new Set<() => void>();
+  const desktopHeartbeats = new Set<() => void>();
   let connected = false;
   let pending: (DesktopTarget & { id: string; expiresAt: number }) | undefined;
   let lastPoll = 0;
@@ -62,21 +64,15 @@ export function createCardDesktop(
       const unregister = ctx.webServer.register({
         kind: 'exact',
         path: SYNC_PATH,
-        handler: async (req: IncomingMessage, res: ServerResponse) => {
-          const peer = req.socket.remoteAddress;
-          const local = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
-          const origin = req.headers.origin;
-          if (
-            !local ||
-            (origin && origin !== 'dsh-app://app') ||
-            req.method !== 'POST' ||
-            req.headers['x-dsh-session-card'] !== 'desktop-v1'
-          ) {
+        auth: 'required',
+        handler: async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
+          if (req.method !== 'POST') {
             sendJson(res, 404, { ok: false });
             return;
           }
+          if (!authorizeDesktopRoute(ctx, SYNC_PATH, req, res, peer)) return;
           try {
-            const body = JSON.parse(await readBody(req));
+            const body = JSON.parse(await readBody(req, 1024 * 1024));
             if (body?.sessionId !== null && (typeof body?.sessionId !== 'string' || body.sessionId.length > 160)) {
               sendJson(res, 400, { ok: false });
               return;
@@ -108,6 +104,7 @@ export function createCardDesktop(
             if (changed) notifySelection();
             const command = [...commands.values()].find((item) => item.command.expiresAt > Date.now())?.command;
             sendJson(res, 200, { target: pending ?? null, command: command ?? null }, { 'Cache-Control': 'no-store' });
+            for (const listener of desktopHeartbeats) listener();
           } catch {
             if (!res.destroyed && !res.writableEnded) sendJson(res, 400, { ok: false });
           }
@@ -153,6 +150,10 @@ export function createCardDesktop(
       return () => {
         selectionListeners.delete(listener);
       };
+    },
+    onAuthenticatedHeartbeat(listener: () => void) {
+      desktopHeartbeats.add(listener);
+      return () => { desktopHeartbeats.delete(listener); };
     },
     waitForSelectionChange(since: number, signal: AbortSignal) {
       return waitForSelection(() => selectionRevision !== since, 4000, signal);

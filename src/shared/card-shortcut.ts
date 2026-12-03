@@ -1,5 +1,11 @@
 export const shortcutModifiers = ['Control', 'Alt', 'Shift', 'Super'] as const;
 
+const conversationEnter = /^(?:(?:Control|Shift|Super)\+)?Enter$/;
+
+export function isConversationEnter(value: string): boolean {
+  return conversationEnter.test(value);
+}
+
 const namedKeys = new Set([
   'Space',
   'Tab',
@@ -63,7 +69,8 @@ export function normalizeShortcut(value: unknown): string | null | undefined {
   if (!functionKey && !/^[A-Z0-9]$/.test(key) && !namedKeys.has(key)) return undefined;
   const modifiers = shortcutModifiers.filter((modifier) => parts.includes(modifier));
   if (modifiers.length !== parts.length || (!modifiers.length && !functionKey)) return undefined;
-  return [...modifiers, key].join('+');
+  const normalized = [...modifiers, key].join('+');
+  return isConversationEnter(normalized) ? undefined : normalized;
 }
 
 export function shortcutFromEvent(event: KeyboardEvent): string | undefined {

@@ -1,13 +1,12 @@
 /**
  * Electron 定位与下载：找已安装的二进制，缺失时按需下载并解压。
  *
- * 不负责启动进程（归 ./child）；下载失败记日志后返回 undefined，由调用方降级为仅浏览器模式。
- * 必须始终成立：解析结果只来自显式候选、DSH_PET_ELECTRON_PATH 与 $DSH_HOME/electron；
- * 不借用宿主安装目录里的 electron npm 包（#297：那是 pnpm 重排依赖时要替换的目录）。
+ * 下载、校验和解压都在独立运行时目录中完成。已有的旧运行时只用于复用。
  * @module dsh-session-overlay/src/host/helper/electron
  */
 import { dirname, join, resolve } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { installElectronCache, isNonEmptyFile } from './electron-cache.ts';
 import { type LoggerLike } from '../log-file.ts';
 import { PACKAGE_ROOT } from '../paths.ts';
 import type { HelperOptions } from './child.ts';
@@ -15,8 +14,8 @@ import type { HelperOptions } from './child.ts';
 /** 包根：与宿主其它模块共用同一个锚点（见 ../paths.ts），不得按本文件目录另算一份。 */
 export const packageRoot = PACKAGE_ROOT;
 
-/** 默认的 Helper 入口（runtime/electron-helper/main.js）。 */
-export const defaultHelperMain = resolve(packageRoot, 'runtime', 'electron-helper', 'main.js');
+/** 浮窗 Helper 入口。 */
+export const defaultHelperMain = resolve(packageRoot, 'runtime', 'electron-helper', 'card-main.js');
 
 /** 桌面 Helper 的远程调试端口：0 = 不开。排障时本地改成 9222，重启 Helper 后用 chrome://inspect 连。 */
 export const DESKTOP_DEBUG_PORT = 0;
@@ -58,23 +57,8 @@ export function helperLaunchArgs(
   return [...switches, helperPath];
 }
 
-/** 只做基本文件校验：不验证二进制格式，也不实际启动候选。 */
-function isNonEmptyFile(path: string): boolean {
-  try {
-    const stat = statSync(path);
-    return stat.isFile() && stat.size > 0;
-  } catch {
-    return false;
-  }
-}
-
 /**
- * 解析 Electron 可执行文件，按优先级取第一个存在且非空的候选：显式候选 → DSH_PET_ELECTRON_PATH
- * → $DSH_HOME/electron（下载落地路径）。
- * 只认自己的落地路径：不探测 npm 全局目录 / Program Files / /usr/bin，也不借用宿主安装目录里的
- * electron npm 包——运行中的 Helper 会锁住它，pnpm 重排依赖时无法整体替换（#297）。
- * 都不存在时由 ensureElectronDownload() 在进程内异步下载（不 spawn 子进程，避免 process.execPath
- * 在 Electron 宿主里指向宿主 exe 而崩溃）。
+ * 依次查找显式路径、环境变量、插件运行时缓存和旧版共享缓存。
  */
 export function resolveElectronPath(candidates: Array<string | undefined> = []): string | undefined {
   const seen = new Set<string>();
@@ -87,7 +71,11 @@ export function resolveElectronPath(candidates: Array<string | undefined> = []):
   for (const value of candidates) push(value);
   if (process.env.DSH_PET_ELECTRON_PATH) push(process.env.DSH_PET_ELECTRON_PATH);
   push(defaultElectronExe());
-  return list.find(isNonEmptyFile);
+  const installed = list.find(isNonEmptyFile);
+  if (installed) return installed;
+  const previous = join(dshHomeDir(), 'electron', ELECTRON_REL);
+  return isNonEmptyFile(previous) && isNonEmptyFile(join(dirname(previous), 'resources.pak')) &&
+    readElectronVersion(previous) ? previous : undefined;
 }
 
 /**
@@ -117,7 +105,7 @@ export function dshHomeDir(): string {
 /** 当前平台标识（win32 / darwin / linux）。 */
 const PLAT = process.platform;
 
-/** $DSH_HOME/electron 落地目录下，可执行文件的相对路径（按平台）。 */
+/** 缓存目录下可执行文件的相对路径。 */
 const ELECTRON_REL =
   PLAT === 'win32'
     ? 'electron.exe'
@@ -125,16 +113,16 @@ const ELECTRON_REL =
       ? join('Electron.app', 'Contents', 'MacOS', 'Electron')
       : 'electron';
 
-/**
- * Electron 运行时落地目录（$DSH_HOME/electron）—— 下载解压的目标，也是设置页「卸载与存储」里让
- * 用户清理的那个目录。解析（resolveElectronPath / defaultElectronExe）与下载都必须走这里：同一个
- * 目录字面量在别处再写一遍，改了一处另一处没改，设置页就会显示一个永远不存在的路径。
- */
-export function electronLandingDir(): string {
-  return join(dshHomeDir(), 'electron');
+function configuredElectronVersion(): string {
+  return process.env.DSH_PET_ELECTRON_VERSION || '45.5.0';
 }
 
-/** Electron 落地路径：$DSH_HOME/electron/<按平台的可执行文件>。 */
+/** 每个平台和版本使用浮窗独立的缓存目录。 */
+export function electronLandingDir(version = configuredElectronVersion()): string {
+  return join(dshHomeDir(), 'dsh-session-overlay', 'electron', PLAT + '-' + process.arch + '-' + encodeURIComponent(version));
+}
+
+/** Electron 可执行文件的缓存路径。 */
 export function defaultElectronExe(): string {
   return join(electronLandingDir(), ELECTRON_REL);
 }
@@ -165,7 +153,7 @@ export interface EnsureElectronOptions {
   /** 单次下载超时（默认 10 分钟）。 */
   timeoutMs?: number;
   /**
-   * 面向用户的日志出口（进桌宠工作气泡）。与 console 分开：console 留英文原文给终端 / CLI 排障，
+   * 面向用户的下载日志出口。与 console 分开：console 留英文原文给终端 / CLI 排障，
    * 这里产出给「没有控制台的 DSH 桌面版用户」看的一句短话。本函数只产出文本，不认识 state。
    */
   onLog?: (event: ElectronDownloadLog) => void;
@@ -181,18 +169,16 @@ export interface ElectronDownloadLog {
 }
 
 /**
- * 进程内下载并解压 Electron 到 $DSH_HOME/electron。
+ * 下载运行时并安装到带有跨进程锁的独立缓存。
  *
  * 不 spawn 子进程：CLI node 与 Electron 宿主（DSH Desktop）里都可用，也避开了 process.execPath 在
- * 宿主里指向宿主 exe 而崩溃。已存在则原样返回；失败返回 undefined（不影响 DSH 与浏览器 overlay）。
+ * 宿主里指向宿主 exe 而崩溃。已存在则原样返回；失败返回 undefined（不影响 DSH）。
  */
 export async function ensureElectronDownload(options: EnsureElectronOptions = {}): Promise<string | undefined> {
-  const version = options.version || process.env.DSH_PET_ELECTRON_VERSION || '45.5.0';
+  const version = options.version || configuredElectronVersion();
   const mirror = options.mirror || process.env.DSH_PET_ELECTRON_MIRROR || 'https://npmmirror.com/mirrors/electron/';
   const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
-  const targetDir = electronLandingDir();
-  const exe = defaultElectronExe();
-  if (isNonEmptyFile(exe)) return exe;
+  const targetDir = electronLandingDir(version);
 
   // 下载日志默认走 console；宿主会把它自己的统一日志器传进来——桌面版没有控制台，console 直出
   // 等于丢失（ctx.logger 在部分宿主也不映射到终端）。
@@ -209,66 +195,62 @@ export async function ensureElectronDownload(options: EnsureElectronOptions = {}
     warn(consoleText);
     options.onLog?.({ text, level: 'warn', done: true });
   };
-  const startedAt = Date.now();
-
-  if (existsSync(exe)) {
-    info(`Electron cache is empty or not a regular file: ${exe}`, 'Electron 缓存无效，准备重新下载');
-  }
-  info(`Electron not found, downloading v${version} (${PLAT}-${process.arch}) ...`, `正在下载 Electron ${version}`);
-
   try {
-    // 目录创建也可能失败（权限不足、同名文件等），与下载失败一样降级到浏览器宠物。
-    mkdirSync(targetDir, { recursive: true });
-    // 官方 @electron/get 下载：负责 URL 拼装、镜像、SHA256 校验（sumchecker）、下载缓存
-    // （同一版本只下载一次，之后命中缓存秒回）。超时用 AbortController 传给 fetch。
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(new Error(`Electron download timed out after ${timeoutMs}ms`)),
-      timeoutMs,
-    );
-    timer.unref?.();
-    let nextLogAt = Date.now() + 3000;
-    try {
-      // 按需加载：静态 import 会把它连同 got/fs-extra 一串依赖钉进每个产物的启动路径，
-      // 而独立应用模式下这条路径不执行。
-      const { downloadArtifact } = await import('@electron/get');
-      const zipPath = await downloadArtifact({
-        version: `v${version}`,
-        artifactName: 'electron',
-        // platform/arch 不传：@electron/get 用宿主平台与架构自动推断
-        // （getHostArch 还处理 arm → armv7l 特例，比显式传 process.arch 更准）
-        mirrorOptions: { mirror: mirror.replace(/\/$/, '') + '/' },
-        downloadOptions: {
-          signal: controller.signal,
-          quiet: true, // 关掉 @electron/get 自己的进度条（stdout 走宿主日志，不进 bridge 协议）
-          getProgressCallback: async (progress: { transferred: number; total: number | null }) => {
-            const now = Date.now();
-            if (!progress.total || now < nextLogAt) return;
-            nextLogAt = now + 3000;
-            const doneMb = (progress.transferred / 1024 / 1024).toFixed(1);
-            const totalMb = (progress.total / 1024 / 1024).toFixed(1);
-            const percent = Math.min(100, Math.floor((progress.transferred / progress.total) * 100));
-            info(`downloading ${doneMb}MB / ${totalMb}MB`, `Electron 下载 ${percent}% · ${doneMb}/${totalMb}MB`);
+    let startedAt: number | undefined;
+    const executable = await installElectronCache(targetDir, ELECTRON_REL, timeoutMs, async (staging, lockSignal) => {
+      startedAt = Date.now();
+      info(`Electron not found, downloading v${version} (${PLAT}-${process.arch}) ...`, `正在下载 Electron ${version}`);
+      // 官方 @electron/get 下载：负责 URL 拼装、镜像、SHA256 校验（sumchecker）、下载缓存
+      // （同一版本只下载一次，之后命中缓存秒回）。超时用 AbortController 传给 fetch。
+      const controller = new AbortController();
+      const timer = setTimeout(
+        () => controller.abort(new Error(`Electron download timed out after ${timeoutMs}ms`)),
+        timeoutMs,
+      );
+      timer.unref?.();
+      let nextLogAt = Date.now() + 3000;
+      try {
+        // 按需加载：静态 import 会把它连同 got/fs-extra 一串依赖钉进每个产物的启动路径，
+        // 而独立应用模式下这条路径不执行。
+        const { downloadArtifact } = await import('@electron/get');
+        const zipPath = await downloadArtifact({
+          version: `v${version}`,
+          artifactName: 'electron',
+          // platform/arch 不传：@electron/get 用宿主平台与架构自动推断
+          // （getHostArch 还处理 arm → armv7l 特例，比显式传 process.arch 更准）
+          mirrorOptions: { mirror: mirror.replace(/\/$/, '') + '/' },
+          downloadOptions: {
+            signal: AbortSignal.any([controller.signal, lockSignal]),
+            quiet: true, // 关掉 @electron/get 自己的进度条（stdout 走宿主日志，不进 bridge 协议）
+            getProgressCallback: async (progress: { transferred: number; total: number | null }) => {
+              const now = Date.now();
+              if (!progress.total || now < nextLogAt) return;
+              nextLogAt = now + 3000;
+              const doneMb = (progress.transferred / 1024 / 1024).toFixed(1);
+              const totalMb = (progress.total / 1024 / 1024).toFixed(1);
+              const percent = Math.min(100, Math.floor((progress.transferred / progress.total) * 100));
+              info(`downloading ${doneMb}MB / ${totalMb}MB`, `Electron 下载 ${percent}% · ${doneMb}/${totalMb}MB`);
+            },
           },
-        },
-      });
-      const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-      info(`download complete (${seconds}s), extracting to ${targetDir} ...`, `下载完成（${seconds}s），正在解压`);
-      // 解压用官方 extract-zip（electron 45 官方安装同款）：纯 Node + native binding，跨平台一致，
-      // 正确处理 symlink 与文件权限，不需要系统 unzip/tar/powershell。
-      // 必须动态 import：该包是 N-API 原生模块，预编译产物没有 Android target，静态 import 会在模块
-      // 求值期就 throw，让只想用 Web 模式的用户整个 entry 激活失败；按需加载后失败只落进本函数 catch。
-      const { default: extract } = await import('@electron-internal/extract-zip');
-      await extract(zipPath, { dir: targetDir });
-      if (!isNonEmptyFile(exe)) {
-        throw new Error(`Electron zip extracted, but ${ELECTRON_REL} is missing, empty or not a regular file`);
+        });
+        const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+        info(`download complete (${seconds}s), extracting to ${targetDir} ...`, `下载完成（${seconds}s），正在解压`);
+        // 解压用官方 extract-zip（electron 45 官方安装同款）：纯 Node + native binding，跨平台一致，
+        // 正确处理 symlink 与文件权限，不需要系统 unzip/tar/powershell。
+        // 必须动态 import：该包是 N-API 原生模块，预编译产物没有 Android target，静态 import 会在模块
+        // 求值期就 throw，让只想用 Web 模式的用户整个 entry 激活失败；按需加载后失败只落进本函数 catch。
+        const { default: extract } = await import('@electron-internal/extract-zip');
+        lockSignal.throwIfAborted();
+        await extract(zipPath, { dir: staging });
+      } finally {
+        clearTimeout(timer);
       }
-      const readySeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-      info(`ready in ${readySeconds}s: ${exe}`, `Electron 就绪（${readySeconds}s），正在启动桌宠`, true);
-      return exe;
-    } finally {
-      clearTimeout(timer);
+    });
+    if (startedAt !== undefined) {
+      const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+      info(`ready in ${seconds}s: ${executable}`, 'Electron 已就绪，正在启动浮窗', true);
     }
+    return executable;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     fail(`ensure failed: ${reason}`, `Electron 下载失败：${reason}`);
@@ -279,7 +261,7 @@ export async function ensureElectronDownload(options: EnsureElectronOptions = {}
 
 /**
  * 默认启动方式：Electron 可执行文件 + Helper 入口脚本。
- * @throws Electron 解析不到时抛错（调用方据此降级到浏览器宠物）。
+ * @throws Electron 解析不到时抛错。
  */
 export function defaultLaunch(options: HelperOptions = {}): { command: string; args: string[] } {
   const electronPath = resolveElectronPath([options.electronPath]);

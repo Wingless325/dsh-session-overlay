@@ -2,6 +2,7 @@ import { createCardDesktop } from './card-desktop.ts';
 import { createCardFeed, type CardEvent } from './card-feed.ts';
 import { createCardShortcut } from './card-shortcut.ts';
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
+import { isWindowsDesktopHost } from './desktop-auth.ts';
 import {
   HelperProcess,
   resolveElectronPath,
@@ -12,15 +13,15 @@ import {
 import { toBridgeResponse } from './plugin/desktop/bridge-response.ts';
 import { handleCardRoutes } from './routes/card.ts';
 import { createFileLogger } from './log-file.ts';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { HostContext } from './plugin/context.ts';
 import type { CardModels } from './routes/card-model.ts';
 
 export const name = 'card-overlay';
-export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'agents', 'agentDefaultModel'];
+export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'agents', 'agentDefaultModel', 'connection'];
 
 export function apply(ctx: HostContext): void {
-  if (process.platform !== 'win32') return;
+  if (!isWindowsDesktopHost()) return;
   const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-session-overlay', 'card.log'), base: ctx.logger });
   const cardFeed = createCardFeed({
     ctx,
@@ -53,13 +54,15 @@ export function apply(ctx: HostContext): void {
   let disposed = false;
 
   ctx.effect(() => {
+    let starting = false;
+    let retryAt = 0;
     const start = async () => {
       const electronPath = resolveElectronPath() ?? (await ensureElectronDownload({ logger: log }));
       if (disposed || !electronPath) return;
-      helper = new HelperProcess(
+      const nextHelper = new HelperProcess(
         {
           electronPath,
-          helperPath: join(dirname(defaultHelperMain), 'card-main.js'),
+          helperPath: defaultHelperMain,
           env: { DSH_CARD_DESKTOP_PID: String(process.ppid) },
           bridgeHandler: async (request) => {
             const url = new URL(request.url ?? '/', 'http://localhost');
@@ -84,11 +87,22 @@ export function apply(ctx: HostContext): void {
         },
         log,
       );
-      helper.start();
+      nextHelper.start();
+      helper = nextHelper;
       log.info('[DSH 会话浮窗] Helper 已启动');
     };
-    void start().catch((error: unknown) => log.warn('[DSH 会话浮窗] 启动失败：' + String(error)));
+    const unsubscribe = desktop.onAuthenticatedHeartbeat(() => {
+      if (disposed || helper || starting || Date.now() < retryAt) return;
+      starting = true;
+      void start()
+        .catch((error: unknown) => log.warn('[DSH 会话浮窗] 启动失败：' + String(error)))
+        .finally(() => {
+          starting = false;
+          if (!helper) retryAt = Date.now() + 30_000;
+        });
+    });
     return () => {
+      unsubscribe();
       disposed = true;
       helper?.stop('plugin-disposed');
       log.dispose();

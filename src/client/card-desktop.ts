@@ -44,16 +44,16 @@ type Navigation = {
   question?: { callId?: string; key?: string };
   expiresAt: number;
 };
+type SessionStatusService = {
+  getSnapshot(): ReadonlyMap<string, { pendingInteraction?: PendingInteraction }>;
+  subscribe(fn: () => void): () => void;
+};
+
 type ClientContext = {
   sessions: {
     list: { getSnapshot(): { byId: Record<string, SessionRow> }; subscribe(fn: () => void): () => void };
   };
-  uiSession: {
-    sessionStatus: {
-      getSnapshot(): ReadonlyMap<string, { pendingInteraction?: PendingInteraction }>;
-      subscribe(fn: () => void): () => void;
-    };
-  };
+  uiSession: { sessionStatus?: SessionStatusService };
   uiWorkspace: {
     openSession(sessionId: string): void;
     selection?: {
@@ -62,7 +62,9 @@ type ClientContext = {
     };
   };
   effect(fn: () => () => void, label: string): void;
-  inject(needs: string[], setup: (scope: Parameters<typeof registerShortcutSettings>[0]) => void): void;
+  get(name: 'uiSession.sessionStatus', strict?: boolean): SessionStatusService | undefined;
+  inject(needs: ['uiSession.sessionStatus'], setup: (scope: ClientContext) => void): void;
+  inject(needs: ['slots', 'shortcuts'], setup: (scope: Parameters<typeof registerShortcutSettings>[0]) => void): void;
 };
 
 declare const window: Window & {
@@ -70,8 +72,7 @@ declare const window: Window & {
   __ModuleLoader__: { load(info: { id: string; factory: (require: (id: string) => unknown) => unknown }): void };
 };
 
-function apply(ctx: ClientContext): void {
-  if (location.protocol !== 'dsh-app:' || location.hostname !== 'app' || !window.dshDesktop?.protocolVersion) return;
+function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
   ctx.effect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
@@ -95,7 +96,7 @@ function apply(ctx: ClientContext): void {
 
     function interactions(): CardInteraction[] {
       const available: CardInteraction[] = [];
-      for (const [id, state] of ctx.uiSession.sessionStatus.getSnapshot()) {
+      for (const [id, state] of sessionStatus.getSnapshot()) {
         const item = interactionOf(id, state.pendingInteraction);
         if (item) available.push(item);
       }
@@ -104,7 +105,7 @@ function apply(ctx: ClientContext): void {
 
     async function settle(command: InteractionCommand): Promise<boolean> {
       const { target, decision } = command;
-      const state = ctx.uiSession.sessionStatus.getSnapshot().get(target.sessionId);
+      const state = sessionStatus.getSnapshot().get(target.sessionId);
       const pending = state?.pendingInteraction;
       const current = interactionOf(target.sessionId, pending);
       if (!pending || !current || current.key !== target.key || current.kind !== decision.kind) return false;
@@ -165,7 +166,13 @@ function apply(ctx: ClientContext): void {
       };
     }
 
+    function cancelApprovalFocusOnInput(event: Event): void {
+      if (event.isTrusted) stopApprovalFocus();
+    }
+
     function stopApprovalFocus(): void {
+      window.removeEventListener('keydown', cancelApprovalFocusOnInput, true);
+      window.removeEventListener('pointerdown', cancelApprovalFocusOnInput, true);
       approvalObserver?.disconnect();
       approvalObserver = undefined;
       clearTimeout(approvalTimer);
@@ -177,7 +184,7 @@ function apply(ctx: ClientContext): void {
       stopApprovalFocus();
       function reveal(): boolean {
         if (activeSession().sessionId !== target.sessionId) return false;
-        const pending = ctx.uiSession.sessionStatus.getSnapshot().get(target.sessionId)?.pendingInteraction;
+        const pending = sessionStatus.getSnapshot().get(target.sessionId)?.pendingInteraction;
         if (!pending) return false;
         let attribute: string;
         if (target.question) {
@@ -200,6 +207,8 @@ function apply(ctx: ClientContext): void {
         return true;
       }
       if (!reveal()) {
+        window.addEventListener('keydown', cancelApprovalFocusOnInput, true);
+        window.addEventListener('pointerdown', cancelApprovalFocusOnInput, true);
         approvalObserver = new MutationObserver(reveal);
         approvalObserver.observe(document.body, {
           subtree: true,
@@ -207,7 +216,7 @@ function apply(ctx: ClientContext): void {
           attributes: true,
           attributeFilter: ['data-approval-key', 'data-question-key', 'data-plan-review-key'],
         });
-        unsubscribeApproval = ctx.uiSession.sessionStatus.subscribe(reveal);
+        unsubscribeApproval = sessionStatus.subscribe(reveal);
         // DSH renders one native approval at a time. Wait for the selected request to become visible.
         approvalTimer = setTimeout(stopApprovalFocus, 120_000);
       }
@@ -285,7 +294,7 @@ function apply(ctx: ClientContext): void {
     const wake = () => void sync(true);
     const unsubscribe = ctx.sessions.list.subscribe(publish);
     const unsubscribeSelection = ctx.uiWorkspace.selection?.subscribe(publish);
-    const unsubscribeInteractions = ctx.uiSession.sessionStatus.subscribe(wake);
+    const unsubscribeInteractions = sessionStatus.subscribe(wake);
     window.addEventListener('focus', wake);
     window.addEventListener('blur', wake);
     document.addEventListener('visibilitychange', wake);
@@ -313,9 +322,15 @@ window.__ModuleLoader__.load({
     name: 'session-card-desktop',
     inject: ['sessions', 'uiWorkspace', 'uiSession'],
     apply(ctx: ClientContext) {
-      apply(ctx);
       if (location.protocol !== 'dsh-app:' || location.hostname !== 'app' || !window.dshDesktop?.protocolVersion)
         return;
+      // On rc.x the status table is a property of uiSession. Newer hosts provide a separate Cordis service.
+      const legacyStatus = !ctx.get('uiSession.sessionStatus', false) && ctx.uiSession.sessionStatus;
+      if (legacyStatus) apply(ctx, legacyStatus);
+      else ctx.inject(['uiSession.sessionStatus'], (scope) => {
+        const sessionStatus = scope.get('uiSession.sessionStatus');
+        if (sessionStatus) apply(scope, sessionStatus);
+      });
       ctx.inject(['slots', 'shortcuts'], (scope) =>
         registerShortcutSettings(scope, require('react') as typeof import('react')),
       );

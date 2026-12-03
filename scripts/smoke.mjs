@@ -21,6 +21,10 @@ function check(name, condition, detail = '') {
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('package name', pkg.name === 'dsh-session-overlay', pkg.name);
 check('bundle patch', pkg.dsh?.bundle?.patch === './cordis.patch.yml');
+check('bundle 声明仅 Windows', JSON.stringify(pkg.dsh?.bundle?.platforms) === '["win32"]');
+const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+check('锁文件版本与发布版本一致', lock.version === pkg.version && lock.packages?.['']?.version === pkg.version);
+check('锁定的构建版本与 package.json 一致', ['tsdown', 'rolldown'].every((name) => lock.packages?.['node_modules/' + name]?.version === pkg.devDependencies?.[name]));
 check('files 含 runtime', (pkg.files ?? []).includes('runtime/electron-helper'));
 check('compat 含 0.2.2', pkg.dsh?.compatibility?.dshReleases?.['0.2.2'] === 'compatible');
 

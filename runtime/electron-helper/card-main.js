@@ -14,6 +14,8 @@ const { HOST_POLL_MS, hostIsGone, isBrokenPipeError, parseHostPid } = require('.
 
 const hostPid = parseHostPid(process.env.DSH_PET_HOST_PID);
 const desktopPid = parseHostPid(process.env.DSH_CARD_DESKTOP_PID);
+const bridgeToken = process.env.DSH_SESSION_OVERLAY_BRIDGE_TOKEN;
+delete process.env.DSH_SESSION_OVERLAY_BRIDGE_TOKEN;
 app.setName('dsh-session-overlay-electron-helper');
 // Use the installed DSH Start Menu identity so Windows can deliver its plugin notifications.
 app.setAppUserModelId('electron.app.DeepSeek Harness');
@@ -25,7 +27,12 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 app.whenReady().then(() => {
-  const bridge = createBridge({ isBridge: true, prefix: 'dsh-session-overlay-bridge:' });
+  if (!/^[A-Za-z0-9_-]{43}$/.test(bridgeToken ?? '')) {
+    console.error('[DSH 会话浮窗] 缺少宿主桥接凭据');
+    app.exit(1);
+    return;
+  }
+  const bridge = createBridge({ prefix: 'dsh-session-overlay-bridge:', token: bridgeToken });
   const callback = bridge.startCallback();
   const card = createCardWindows(reportVisibility);
   let wantedVisibility;

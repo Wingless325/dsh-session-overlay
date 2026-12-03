@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const DEFAULT_SHORTCUT = 'Control+Alt+Shift+D';
+const CONVERSATION_ENTER = /^(?:(?:Ctrl|Control|CommandOrControl|CmdOrCtrl|Cmd|Command|Meta|Super|Shift)\+)?(?:Enter|Return)$/i;
 
 function createReopenShortcut(globalShortcut, userData, reopen) {
   const file = path.join(userData, 'overlay-shortcut.json');
@@ -10,7 +11,9 @@ function createReopenShortcut(globalShortcut, userData, reopen) {
   let registered;
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (saved.accelerator === null || typeof saved.accelerator === 'string') accelerator = saved.accelerator;
+    if (saved.accelerator === null || typeof saved.accelerator === 'string') {
+      accelerator = CONVERSATION_ENTER.test(saved.accelerator ?? '') ? null : saved.accelerator;
+    }
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('[DSH 会话浮窗] 读取快捷键失败：' + error.message);
   }
@@ -31,6 +34,7 @@ function createReopenShortcut(globalShortcut, userData, reopen) {
   return {
     state: () => ({ accelerator, defaultAccelerator: DEFAULT_SHORTCUT, active: Boolean(registered) }),
     change(next) {
+      if (next !== null && CONVERSATION_ENTER.test(next)) return { ok: false, reason: 'invalid' };
       if (next === accelerator && (next === null || registered === next)) return { ok: true };
       const newlyRegistered = next !== null && next !== registered;
       if (newlyRegistered && !register(next)) return { ok: false, reason: 'conflict' };

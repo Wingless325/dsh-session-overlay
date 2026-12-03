@@ -2,10 +2,9 @@
 
 A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appears when DSH is minimized, in the tray, or when another app has focus; expand it to see what the current session is doing (thinking, analysis, writes, tool calls, approvals, questions, subagents), send messages, images and files, and answer approvals; drag or resize the window, each mode remembers its own size, pin it to a display, and toggle it with a shortcut. It auto-hides while a fullscreen app covers its display. You can also mute a single session, manage queued messages, and scroll back through older history.
 
-> Built on code from [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (MIT License).
-> Straight up: its feature set is **basically useless** here — sprite animations, pet menu, bubbles, voice, balance, interactions, asset generation, none of it is used.
-> Even the "transparent window + helper process" shell would have been cleaner to write from scratch. The upstream code is kept purely to save time.
-> This fork maintains none of its pet features; only the window shell and the event pipeline are used.
+**Requires DeepSeek Harness Desktop on Windows.** The first run downloads approximately 100 MB if a compatible Electron runtime is unavailable.
+
+> Window and event code is based on [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet), under the MIT License.
 
 ## The bet
 
@@ -24,7 +23,7 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 
 ## What it does
 
-- **Progress chip in the background**: when DSH is minimized, in the tray, or another app is in focus, a compact card stays in the **bottom-left corner** by default (working / elapsed / current task summary / expand / close). The bottom-right is left for `dsh-pet`, so both can be installed without covering each other.
+- **Progress chip in the background**: when DSH is minimized, in the tray, or another app is in focus, a compact card stays in the **bottom-left corner** by default (working / elapsed / current task summary / expand / close).
 - **Show/hide shortcut**: toggle the overlay even while the main DSH window is open. Default **Ctrl+Alt+Shift+D**, configurable or disabled in *Settings → Session overlay*.
 - **Task counters**: the chip separates background runs, pending actions, unread completions, and failures. Select a counter to see its list.
 - **Follow a background task**: click **Follow** on any running task in the task list and the chip keeps showing that task's progress while you switch to other sessions in the main DSH window. When the task finishes it returns to following the current session; click **Following** on the chip to unfollow at any time.
@@ -53,18 +52,18 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 After installing, **quit DSH completely and start it again**. The plugin mounts through `cordis.patch.yml`; both the package name and the bundle entry id are `dsh-session-overlay`.
 
-Requirements: DSH `>=0.2.1-rc.3` (compat declares 0.2.1-rc.3 ~ 0.2.2-rc.5), Node `>=22.12`, Windows (the helper relies on PowerShell and Electron).
+Version 0.1.11 requires DSH Desktop on Windows. The package manifest lists compatible releases from `0.2.1-rc.3` through `0.2.3-alpha.3` under `dsh.compatibility.dshReleases`. Building requires Node.js `>=22.12`.
 
 ## Build & checks
 
 ```bash
-pnpm install
+npm ci --ignore-scripts
 npm run bundle        # lib/index.js (host, ESM) and lib/client.js (browser half, IIFE)
 npm run check         # tsdown + static checks (scripts/smoke.mjs)
 npm pack --dry-run    # inspect the published contents (prepack bundles automatically)
 ```
 
-`lib/` is build output and is not committed. CI lives in [`.github/workflows/check.yml`](.github/workflows/check.yml): `npm install --ignore-scripts` → `npx tsdown` → `node scripts/smoke.mjs` → `npm pack --dry-run`.
+`lib/` is build output and is not committed. CI lives in [`.github/workflows/check.yml`](.github/workflows/check.yml): `npm ci --ignore-scripts` → `npm run check` → `npm pack --dry-run`.
 
 ## Layout
 
@@ -85,7 +84,7 @@ npm pack --dry-run    # inspect the published contents (prepack bundles automati
 - Questions and approvals share the pending queue with the main DSH UI. Multiple pending requests in one session are handled one after another.
 - The overlay always receives mouse input: the desktop area it covers cannot be clicked through to the window below (the price of reliable dragging/resizing).
 - Fullscreen is detected by "the foreground window covers its display", so a few borderless maximized windows may be treated as fullscreen.
-- It can coexist with upstream `dsh-pet`: bundle entry id, plugin name, HTTP route prefix, bridge prefix and the helper's Electron userData directory are all different (checked one by one, zero overlap); the overlay defaults to the **bottom-left** corner, leaving the bottom-right to the pet, and each remembers its own position.
+- New Electron installs use `$DSH_HOME/dsh-session-overlay/electron`. An existing complete runtime can still be reused.
 
 ## License
 

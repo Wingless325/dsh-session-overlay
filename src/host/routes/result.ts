@@ -1,7 +1,7 @@
 /**
  * 路由应答的两种结论：业务失败一律 200，协议失败保留真实状态码，体永远是同一个实体。
  *
- * 「请求进了处理器」之后的判断（缺参、未知宠物、被占用、生成失败）是业务结论，用 {@link failResult}；
+ * 「请求进了处理器」之后的判断（缺参、被占用、生成失败）是业务结论，用 {@link failResult}；
  * 请求没进业务（方法不对、JSON 坏了、体超限）用 {@link methodNotAllowed} 一类的协议构造器。
  * 不判断业务、不解析输入：只把 reason 与文案包成 RouteResult，状态码由结论类型决定。
  * @module dsh-session-overlay/src/host/routes/result
@@ -28,8 +28,6 @@ export type ResultReason =
   | 'method-not-allowed'
   | 'no-sleep-animations'
   | 'payload-too-large'
-  | 'pet-not-displayed'
-  | 'pet-required'
   | 'pose-unavailable'
   | 'provider-missing'
   | 'sleeping'
@@ -40,7 +38,6 @@ export type ResultReason =
   | 'unknown-entry'
   | 'unknown-image'
   | 'unknown-owner'
-  | 'unknown-pet'
   | 'unknown-playback'
   | 'unsupported'
   | 'user-config-unparsable'

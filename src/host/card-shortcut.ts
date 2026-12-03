@@ -14,6 +14,7 @@ import {
 } from '../shared/card-shortcut.ts';
 import type { HostContext } from './plugin/context.ts';
 import { readBody, sendJson } from './http.ts';
+import { authorizeDesktopRoute } from './desktop-auth.ts';
 
 const SETTINGS_PATH = ROUTE_SEGMENT + '/shortcut-settings';
 const POLL_MS = 12_000;
@@ -65,17 +66,9 @@ export function createCardShortcut(ctx: HostContext) {
     const stop = ctx.webServer.register({
       kind: 'exact',
       path: SETTINGS_PATH,
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        const peer = req.socket.remoteAddress;
-        const local = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
-        if (
-          !local ||
-          (req.headers.origin && req.headers.origin !== 'dsh-app://app') ||
-          req.headers['x-dsh-session-card'] !== 'desktop-v1'
-        ) {
-          sendJson(res, 404, { ok: false });
-          return;
-        }
+      auth: 'required',
+      handler: async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
+        if (!authorizeDesktopRoute(ctx, SETTINGS_PATH, req, res, peer)) return;
         const headers = { 'Cache-Control': 'no-store' };
         if (req.method === 'GET') {
           const value = current();
@@ -87,7 +80,7 @@ export function createCardShortcut(ctx: HostContext) {
           return;
         }
         try {
-          const body = JSON.parse(await readBody(req));
+          const body = JSON.parse(await readBody(req, 16 * 1024));
           const display = displayChange(body?.display);
           const accelerator = normalizeShortcut(body?.accelerator);
           const update = body?.testNotification === true && Object.keys(body).length === 1

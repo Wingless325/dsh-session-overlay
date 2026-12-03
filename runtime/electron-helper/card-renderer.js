@@ -1392,12 +1392,17 @@ function renderFrameMedia(frame, child, outcome) {
 
 function markdownImage(parent, source, alt, outcome, historyBefore) {
   const name = alt || '图片';
+  const inline = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(source);
+  const external = /^(?:[a-z][a-z\d+.-]*:|[/\\]{2})/i.test(source) && !/^[a-z]:[/\\]/i.test(source);
+  if (!inline && external) {
+    parent.append(node('span', 'media-file', name + ' · 外部图片已屏蔽'));
+    return;
+  }
   const session = outcome?.sessionId ?? sessionId;
-  const getSource = () => {
-    if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(source) || /^https:\/\//i.test(source))
-      return source;
-    return readImage({ session, source, ...(outcome ? { outcome: outcome.outcomeId } : {}), ...(historyBefore ? { before: historyBefore } : {}) });
-  };
+  const getSource = () => inline ? source : readImage({
+    session, source, ...(outcome ? { outcome: outcome.outcomeId } : {}),
+    ...(historyBefore ? { before: historyBefore } : {}),
+  });
   parent.append(imageElement(name, getSource));
 }
 

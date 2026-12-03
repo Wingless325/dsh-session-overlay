@@ -6,8 +6,9 @@
  * @module dsh-session-overlay/src/host/helper/child
  */
 import { mkdirSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { BRIDGE_PREFIX } from './bridge.ts';
+import { BRIDGE_ID, BRIDGE_PREFIX, bridgeCallback, MAX_BRIDGE_REQUEST_BYTES, MAX_BRIDGE_RESPONSE_BYTES } from './bridge.ts';
 import type { BridgeHandler, BridgeRequest, BridgeResponse } from './bridge.ts';
 import { defaultHelperMain, defaultLaunch, dshHomeDir, readElectronVersion, shouldForceXWayland } from './electron.ts';
 import {
@@ -41,7 +42,7 @@ export interface HelperOptions {
   cwd?: string;
   env?: Record<string, string | undefined>;
   restartDelayMs?: number;
-  /** bridge 协议处理器：renderer 的每条请求（配置/余额/碎碎念/素材等）都经它应答 */
+  /** bridge 协议处理器：浮窗渲染端的请求由宿主处理 */
   bridgeHandler?: BridgeHandler;
 }
 
@@ -95,8 +96,6 @@ export class HelperProcess {
   declare private restartFailures: number;
   /** 最近一次 start() 的时间戳（稳定性判定基准） */
   declare private lastStartAt: number;
-  /** stdout 按行缓冲（协议行按 \n 切分）。用 declare + 构造器赋值，避免类字段降级出外部 helper */
-  declare private stdoutBuffer: string;
   /** 最近一次拉起的运行时身份（可执行文件路径与版本）：崩溃与熔断日志都要带它 */
   declare private launchIdentity: string;
   /** 是否已经因为「沙箱初始化失败」改用过 `--no-sandbox`（只退一次） */
@@ -112,7 +111,6 @@ export class HelperProcess {
     this.restartTimer = undefined;
     this.restartFailures = 0;
     this.lastStartAt = 0;
-    this.stdoutBuffer = '';
     this.launchIdentity = '';
     this.hasSandboxFallbackApplied = false;
     this.hasChildOutput = false;
@@ -147,6 +145,7 @@ export class HelperProcess {
     // 覆盖 node_modules/dsh-session-overlay。Helper 侧资源解析与 CWD 无关，故用 $DSH_HOME。
     const cwd = this.options.cwd || dshHomeDir();
     mkdirSync(cwd, { recursive: true }); // spawn 的 cwd 不存在会直接 ENOENT
+    const token = randomBytes(32).toString('base64url');
     const child = spawn(command, args, {
       cwd,
       // DSH_PET_HOST_PID：把宿主自己的 pid 交给 helper，让它能判断「宿主还在不在」（helper 侧每 2s
@@ -154,8 +153,8 @@ export class HelperProcess {
       // macOS/Linux 非有不可：Windows 上 libuv 会把子进程放进带 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
       // 的 job 对象，宿主一退出内核就顺手杀掉；POSIX 没有这层兜底，helper 会一直留着。
       // 环境变量统一经 helperSpawnEnv 构造：它会删掉会劫持 Electron 启动模式的 ELECTRON_RUN_AS_NODE。
-      env: helperSpawnEnv(process.pid, this.options.env),
-      stdio: ['pipe', 'pipe', 'pipe'], // stdin 也要：bridge 协议响应回写（main.js 请求经 stdout 上来）
+      env: helperSpawnEnv(process.pid, { ...this.options.env, DSH_SESSION_OVERLAY_BRIDGE_TOKEN: token }),
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
     this.child = child;
@@ -191,12 +190,31 @@ export class HelperProcess {
         this.scheduleRestart();
       }
     });
-    child.stdout.on('data', (chunk) => {
+    child.stdout.setEncoding('utf8');
+    let remainder = '';
+    let droppingLine = false;
+    child.stdout.on('data', (text: string) => {
       // Electron 在低完整性环境 abort 前会往 stdout 写 2 字节 \r\n：空白不算「JS 已跑过」，
       // 否则 #286 的沙箱兜底会被这 2 字节永久挡住。
-      const text = String(chunk);
+      if (this.child !== child || this.stopping) return;
       if (helperOutputIsMeaningful(text)) this.hasChildOutput = true;
-      this.onStdoutChunk(text);
+      const fragments = text.split('\n');
+      for (const [index, fragment] of fragments.entries()) {
+        if (!droppingLine) {
+          if (remainder.length + fragment.length > MAX_BRIDGE_REQUEST_BYTES) {
+            droppingLine = true;
+            remainder = '';
+          } else remainder += fragment;
+        }
+        if (index === fragments.length - 1) break;
+        if (!droppingLine) {
+          const line = remainder.trim();
+          if (line.startsWith(BRIDGE_PREFIX)) void this.handleBridgeLine(line, child, token);
+          else if (line) this.logger.debug?.('[dsh-session-overlay desktop helper] ' + line);
+        }
+        remainder = '';
+        droppingLine = false;
+      }
     });
     child.stderr.on('data', (chunk) => {
       const line = String(chunk).trim();
@@ -205,75 +223,56 @@ export class HelperProcess {
         this.logger.warn?.(`[dsh-session-overlay desktop helper] ${line}`);
       }
     });
-    child.stdin?.on('error', () => {
-      /* EPIPE 等：进程退出/重启期间回写失败静默（下一轮 start 重建管道） */
-    });
     return child;
   }
 
-  /** stdout 按行缓冲：`dsh-session-overlay-bridge:` 前缀整行 = 协议请求，其余 = 日志行。 */
-  private onStdoutChunk(chunk: string): void {
-    this.stdoutBuffer += chunk;
-    let nl: number;
-    while ((nl = this.stdoutBuffer.indexOf('\n')) >= 0) {
-      const line = this.stdoutBuffer.slice(0, nl);
-      this.stdoutBuffer = this.stdoutBuffer.slice(nl + 1);
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      if (trimmed.startsWith(BRIDGE_PREFIX)) {
-        void this.handleBridgeLine(trimmed);
-        continue;
-      }
-      this.logger.debug?.(`[dsh-session-overlay desktop helper] ${trimmed}`);
-    }
-  }
-
-  /** 处理一条协议请求：交给宿主 bridgeHandler，结果按 id POST 回 main.js 的回调服务器
-   *  （cb 由请求行携带；不走 stdin —— Electron 主进程收不到 piped stdin） */
-  private async handleBridgeLine(line: string): Promise<void> {
-    const child = this.child;
-    if (!child?.stdin || !this.options.bridgeHandler) return;
+  private async handleBridgeLine(
+    line: string,
+    child: import('node:child_process').ChildProcess,
+    token: string,
+  ): Promise<void> {
+    const handler = this.options.bridgeHandler;
+    if (!handler || Buffer.byteLength(line) > MAX_BRIDGE_REQUEST_BYTES) return;
     let req: BridgeRequest;
     try {
       req = JSON.parse(line.slice(BRIDGE_PREFIX.length)) as BridgeRequest;
     } catch {
-      this.logger.warn?.('[dsh-session-overlay desktop helper] bridge 协议行非法，已忽略');
+      this.logger.warn?.('[DSH 会话浮窗] 已忽略无效的桥接消息');
       return;
     }
-    if (typeof req.id !== 'number') return;
+    const callback = bridgeCallback(req?.cb);
+    if (!callback || typeof req.id !== 'string' || !BRIDGE_ID.test(req.id) ||
+        !['GET', 'POST'].includes(req.method) || typeof req.url !== 'string' ||
+        !req.url.startsWith('/') || req.url.startsWith('//') ||
+        (req.body !== undefined && typeof req.body !== 'string')) return;
+    const failure = (status: number, message: string): BridgeResponse => ({
+      id: req.id,
+      status,
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify({ ok: false, message }),
+    });
+    let response: BridgeResponse;
     try {
-      // bridgeHandler 返回完整 BridgeResponse（含 id）；异常时兜底 500
-      const resp = await this.options.bridgeHandler(req);
-      this.sendBridgeResponse(req, resp);
-    } catch (e) {
-      this.sendBridgeResponse(req, {
-        id: req.id,
-        status: 500,
-        contentType: 'application/json; charset=utf-8',
-        body: JSON.stringify({ error: `bridge handler error: ${e instanceof Error ? e.message : String(e)}` }),
-      });
-    }
-  }
-
-  /** 把应答发回 main.js：优先 POST 到请求行携带的 cb（本地回调服务器）；无 cb 时回写 stdin（低版本兼容）。 */
-  private sendBridgeResponse(req: BridgeRequest, resp: BridgeResponse): void {
-    const cb = typeof req.cb === 'string' && /^https?:[/][/]/.test(req.cb) ? req.cb : '';
-    if (cb) {
-      void fetch(cb, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(resp),
-      }).catch(() => {
-        /* 回调失败（main.js 已退出等）：请求端会超时降级，这里静默 */
-      });
-      return;
-    }
-    const child = this.child;
-    if (!child?.stdin || child.stdin.destroyed) return;
-    try {
-      child.stdin.write(BRIDGE_PREFIX + JSON.stringify(resp) + '\n');
+      response = await handler(req);
     } catch {
-      /* ignore */
+      response = failure(500, '会话浮窗请求失败');
+    }
+    if (this.stopping || this.child !== child) return;
+    let body = JSON.stringify(response);
+    if (Buffer.byteLength(body) > MAX_BRIDGE_RESPONSE_BYTES) {
+      body = JSON.stringify(failure(413, '会话浮窗响应过大'));
+    }
+    try {
+      const reply = await fetch(callback, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+        body,
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      await reply.body?.cancel();
+    } catch {
+      // A stopped or restarted helper can close its callback before the response arrives.
     }
   }
 
@@ -293,7 +292,7 @@ export class HelperProcess {
   /**
    * 停止 helper 并等它真正退出：只发一次 SIGTERM 就 spawn 新进程是不行的——Electron 收到 SIGTERM 后
    * 关窗、销毁 GPU/动画合成器是异步的（几百 ms 起），旧窗口（旧大小）还没消失、新窗口已经画出来，
-   * 桌面上会短暂出现「两只宠物」。所以：① 先置 `stopping`（由 stop() 完成），守护逻辑不得把这次主动
+   * 桌面上会短暂出现两个浮窗。所以：① 先置 `stopping`（由 stop() 完成），守护逻辑不得把这次主动
    * 停止误判成崩溃去自动重启；② 只等 `exit` 不等 `close`——stdio 管道关闭远早于进程真正退出；③ 超时
    * （默认 3s）升级 SIGKILL，再给 1s 宽限，仍未退出就放弃等待，配置保存绝不能被无限挂住。
    */

@@ -222,7 +222,7 @@ export type RouteResult =
   /** 无需应答：调用方在挂起等待期间已断开（见 /playback 的等待分支）——消费方直接收尾，不写 */
   | { kind: 'none' };
 
-/** 请求体上限（字节）：写端点只收 JSON 配置与指令，1MiB 足够，超限直接 413。 */
+/** 请求体上限（字节）：写端点可按用途设置更小的上限。 */
 export const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
 /**
@@ -231,10 +231,11 @@ export const MAX_BODY_BYTES = 10 * 1024 * 1024;
  * 带上限与断连处理：客户端半途断开时必须让 Promise 落地，否则处理器永远挂着、内存只增不减。
  *
  * @param req - 请求对象。
+ * @param maxBytes - 允许读取的最大字节数。
  * @returns 请求体文本。
  * @throws {Error} 超过 {@link MAX_BODY_BYTES} 时带 `code: 'body-too-large'`；连接提前断开时带 `code: 'client-aborted'`。
  */
-export function readBody(req: IncomingMessage): Promise<string> {
+export function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
   return new Promise((resolve2, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -251,7 +252,7 @@ export function readBody(req: IncomingMessage): Promise<string> {
     };
     const onData = (chunk: Buffer): void => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         settle(() => reject(Object.assign(new Error('request body too large'), { code: 'body-too-large' })));
         req.destroy();
         return;

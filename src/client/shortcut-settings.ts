@@ -1,5 +1,5 @@
 import { ROUTE_SEGMENT } from '../shared/constants.ts';
-import { isDisplayMode, isNotificationMode, shortcutFromEvent, shortcutLabel, type OverlayChange, type OverlaySettings } from '../shared/card-shortcut.ts';
+import { isConversationEnter, isDisplayMode, isNotificationMode, shortcutFromEvent, shortcutLabel, type OverlayChange, type OverlaySettings } from '../shared/card-shortcut.ts';
 
 type ReactApi = typeof import('react');
 type SettingsPayload = { ok: boolean; settings?: OverlaySettings; reason?: string; deferred?: boolean };
@@ -53,6 +53,7 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
     const [status, setStatus] = useState({ text: '正在读取快捷键…', error: false });
     const [revision, setRevision] = useState(0);
     const saveRef = useRef<HTMLButtonElement>(null);
+    const nativeRecording = useRef(Promise.resolve());
 
     useEffect(() => {
       const ctl = new AbortController();
@@ -78,32 +79,48 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
       };
     }, [revision]);
 
+    function cancelRecording(): void {
+      setRecording(false);
+      setStatus({ text: '', error: false });
+    }
+
+    function captureShortcut(event: import('react').KeyboardEvent<HTMLButtonElement>): void {
+      if (!recording || (event.key === 'Tab' && !(event.ctrlKey || event.altKey || event.metaKey))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || event.nativeEvent.isComposing || event.getModifierState('AltGraph')) return;
+      if (event.key === 'Escape' && !(event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)) {
+        cancelRecording();
+        return;
+      }
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
+      const next = shortcutFromEvent(event.nativeEvent);
+      if (!next) {
+        const modifiers = [event.ctrlKey && 'Control', event.shiftKey && 'Shift', event.metaKey && 'Super'];
+        if (!event.altKey && isConversationEnter([...modifiers, event.key].filter(Boolean).join('+'))) {
+          setStatus({ text: '这个回车键用于 DSH 输入框，请换一个唤回快捷键。', error: true });
+          return;
+        }
+        setStatus({ text: '请按带 Ctrl、Alt、Shift 或 Win 的组合键，也可以单独使用 F1–F24。', error: true });
+        return;
+      }
+      setCandidate(next);
+      setRecording(false);
+      setStatus({ text: '按保存后生效。', error: false });
+    }
+
     useEffect(() => {
       if (!recording) return;
-      const keyDown = (event: KeyboardEvent) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (event.repeat || event.isComposing || event.getModifierState('AltGraph')) return;
-        if (event.key === 'Escape' && !(event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)) {
-          setRecording(false);
-          setStatus({ text: '', error: false });
-          return;
-        }
-        if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
-        const next = shortcutFromEvent(event);
-        if (!next) {
-          setStatus({ text: '请按带 Ctrl、Alt、Shift 或 Win 的组合键，也可以单独使用 F1–F24。', error: true });
-          return;
-        }
-        setCandidate(next);
-        setRecording(false);
-        setStatus({ text: '按保存后生效。', error: false });
+      const updateNative = (active: boolean) => {
+        nativeRecording.current = nativeRecording.current
+          .then(() => ctx.shortcuts?.recording(active))
+          .catch(() => undefined);
       };
-      document.addEventListener('keydown', keyDown, true);
-      const native = ctx.shortcuts?.recording(true)?.catch(() => undefined);
+      updateNative(true);
+      window.addEventListener('blur', cancelRecording);
       return () => {
-        document.removeEventListener('keydown', keyDown, true);
-        if (native) void native.then(() => ctx.shortcuts?.recording(false)).catch(() => {});
+        window.removeEventListener('blur', cancelRecording);
+        updateNative(false);
       };
     }, [recording]);
 
@@ -269,7 +286,10 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
             type: 'button',
             style: buttonStyle,
             disabled: busy || !settings,
-            onClick: () => {
+            onKeyDown: captureShortcut,
+            onBlur: () => { if (recording) cancelRecording(); },
+            onClick: (event: import('react').MouseEvent<HTMLButtonElement>) => {
+              event.currentTarget.focus();
               setRecording(!recording);
               setCandidate(undefined);
               setStatus({ text: recording ? '' : '请按下组合键，Esc 取消。', error: false });
