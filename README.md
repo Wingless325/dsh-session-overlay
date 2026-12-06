@@ -77,7 +77,23 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.11 支持 Windows 上的 DSH 桌面端。包清单列出的兼容版本从 `0.2.1-rc.3` 到 `0.2.3-alpha.3`，以 `package.json` 的 `dsh.compatibility.dshReleases` 为准。构建需要 Node.js `>=22.12`。
+0.1.13 支持 Windows 上的 DSH 桌面端（要求 DSH `>=0.2.3`）。包清单列出的兼容版本从 `0.2.1-rc.3` 到 `0.2.3-alpha.3`，以 `package.json` 的 `dsh.compatibility.dshReleases` 为准。构建需要 Node.js `>=22.12`。
+
+## 0.1.13 变更
+
+0.1.13 起接入 DSH 0.2.3+ 的 `connection.requestRejection` 宿主准入，并把 `engines.dsh` 限定为 `>=0.2.3`。
+改动细节与兼容性说明见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 安全模型
+
+浮窗需要让桌面端读取会话状态、发消息、处理授权，因此存在两个自定义 HTTP 路由（`…/desktop-sync`、`…/shortcut-settings`）。它们按下面的顺序收口：
+
+1. **宿主准入检查（0.2.3+）**：先调用 DSH 的 `ctx.connection.requestRejection(req)`，即 Host 围栏、Origin 围栏与浏览器会话 cookie 校验；被拒绝的请求默认一律 404。
+2. **桌面签名兜底**：桌面端渲染进程从 `dsh-app://app` 发起请求，Origin 与 Host 不同源，Origin 围栏会拒绝它。只有同时满足「Origin 为 `dsh-app://app`」「带 `X-DSH-Session-Card: desktop-v1`」「通过 `ctx.connection.authorizeIndex()` 的签名 cookie 校验」时才放行——浏览器网页无法伪造 Origin，也拿不到 DSH 的签名 cookie。
+3. **路由自身的双保险**：即使宿主围栏放行，路由仍会校验来源必须是 `127.0.0.1`、`Host` 必须精确等于 `127.0.0.1:<port>`、URL 必须精确匹配、拒绝 `sec-fetch-site: cross-site`，并要求自定义头。
+4. 0.2.3 之前的版本没有 `connection` 服务时，退回第 3 步 + `authorizeIndex()` 的组合，效果与 0.1.12 相同。
+
+`engines.dsh` 已限定为 `>=0.2.3`：插件使用的准入钩子从该版本起提供。若你仍在 rc 版本上，请先升级 DSH 再安装本插件。
 
 ## 构建与自检
 

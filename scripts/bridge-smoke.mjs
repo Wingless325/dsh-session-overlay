@@ -58,7 +58,19 @@ async function desktopRequest(path, { method = 'GET', headers = {}, body, addres
     socket: { remoteAddress: address },
   });
   let status;
-  const res = { writeHead(value) { status = value; return this; }, end() {} };
+  const res = {
+    headersSent: false,
+    writableEnded: false,
+    destroyed: false,
+    writeHead(value) {
+      // 路由不得在 authorizeIndex 已写 401 之后再写一次 404：Node 会抛 ERR_STREAM_WRITE_AFTER_END。
+      if (this.headersSent) throw new Error('double writeHead');
+      this.headersSent = true;
+      status = value;
+      return this;
+    },
+    end() { this.writableEnded = true; },
+  };
   await routes.get(path)(req, res, admittedPeer);
   return status;
 }
@@ -89,6 +101,35 @@ try {
   assert.equal(selection.selection().currentSessionId, 'new-host');
   assert.deepEqual(heartbeats, ['selected', 'selected', 'new-host']);
   console.log('PASS rc.x cookie and alpha.x WebServer peer both authenticate without bypassing the loopback Host fence');
+
+  // 0.2.3 起宿主提供 requestRejection：被拒的请求只对「签名桌面请求」放行，其余一律 404。
+  let rejection;  // undefined = 宿主放行
+  context.connection = {
+    requestRejection() { return rejection; },
+    authorizeIndex(req, res) {
+      if (req.headers.cookie === 'fixture-session=verified') return true;
+      res.writeHead(401).end();
+      return false;
+    },
+  };
+  rejection = { status: 403, message: 'origin fence' };
+  assert.equal(await desktopRequest(shortcuts, { headers: verified }), 404);
+  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' } }), 200);
+  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' }, admittedPeer: { id: 'p' } }), 200);
+  // 没有签名 cookie 时 authorizeIndex 会写 401；此时 deny() 不能再写 404（否则 ERR_STREAM_WRITE_AFTER_END）。
+  assert.equal(await desktopRequest(shortcuts, { headers: { origin: 'dsh-app://app' } }), 401);
+  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'https://evil.test' } }), 404);
+  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' }, address: '192.0.2.1' }), 404);
+  assert.equal(await desktopRequest(sync, { method: 'POST', headers: { ...verified, origin: 'dsh-app://app' }, body: { sessionId: 'hook' } }), 200);
+  rejection = undefined;
+  assert.equal(await desktopRequest(shortcuts, { headers: verified }), 200);
+  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, 'sec-fetch-site': 'cross-site' } }), 404);
+  console.log('PASS requestRejection gate keeps the signed desktop call and never bypasses the loopback Host fence');
+  context.connection.requestRejection = () => { throw new Error('fence crashed'); };
+  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' } }), 404);
+  context.connection.authorizeIndex = () => { throw new Error('cookie store crashed'); };
+  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' } }), 404);
+  console.log('PASS a crashing admission hook fails closed and never double-writes the response');
 } finally {
   unsubscribeHeartbeat();
   for (const dispose of disposers.reverse()) dispose();

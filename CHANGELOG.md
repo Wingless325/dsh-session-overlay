@@ -1,0 +1,29 @@
+# 更新记录
+
+## 0.1.13 (2026-12-06)
+
+### 安全：接入 DSH 0.2.3+ 的宿主准入
+
+- 路由鉴权改为先调用 `ctx.connection.requestRejection(req)`，让宿主的 Host / Origin / 浏览器 cookie 围栏成为第一道门。
+- 围栏拒绝时，只放行同时满足以下三条的「签名桌面请求」，否则 404：
+  - `Origin: dsh-app://app`
+  - 自定义头 `x-dsh-session-card: desktop-v1`
+  - 宿主 `ctx.connection.authorizeIndex()` 的签名 cookie 校验通过
+- 额外拒绝 `sec-fetch-site: cross-site` 的请求。
+- 围栏抛异常时 fail closed（直接 404），不会退化成放行，也不会走签名兜底。
+- 宿主没有 `connection.requestRejection`（0.2.3 之前）时，退回原有的双因素检查：回环地址 + 精确 Host + 自定义头 + 签名 cookie。
+
+### 兼容性
+
+- `package.json` 增加 `engines.dsh: ">=0.2.3"`：低于该版本的 DSH 不会安装本包。DSH 0.2.2-rc.5 及更早版本请继续用 0.1.12。
+- Electron 运行时、窗口行为、IPC 协议均未改动。
+
+### 修复
+
+- `authorizeIndex()` 已写 401 之后 `deny()` 再次 `writeHead` 会抛 `ERR_STREAM_WRITE_AFTER_END`；现在先检查 `headersSent` / `writableEnded` / `destroyed`。
+- 围栏函数抛异常会变成未处理的 Promise rejection 并让请求永久挂起；现在捕获后直接拒绝。
+
+### 测试
+
+- `scripts/bridge-smoke.mjs` 新增三个用例：围栏拒绝 + 签名请求放行、围栏崩溃 fail closed、401 不重复写。
+- `npm test`：smoke 52 项 + bridge / desktop / notification / attachment 全部通过。
