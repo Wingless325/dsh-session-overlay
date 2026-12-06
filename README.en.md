@@ -77,6 +77,40 @@ After installing, **quit DSH completely and start it again**. The plugin mounts 
 
 Version 0.1.11 requires DSH Desktop on Windows. The package manifest lists compatible releases from `0.2.1-rc.3` through `0.2.3-alpha.3` under `dsh.compatibility.dshReleases`. Building requires Node.js `>=22.12`.
 
+## 0.1.13 changes
+
+- Integrates the DSH 0.2.3+ `ctx.connection.requestRejection` admission hook, so the Host / Origin / browser-cookie fence is the first gate.
+- `engines.dsh` is now `>=0.2.3`; hosts older than that should stay on 0.1.12.
+- Fixes an unhandled rejection when the fence throws, and a double `writeHead` after the 401 written by `authorizeIndex`.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full list.
+
+## Security model
+
+### What this protects against
+
+The overlay needs the desktop side to read sessions, send messages and answer approvals, so it exposes two custom HTTP routes (`…/desktop-sync`, `…/shortcut-settings`).
+The threat is a **web page in your browser** (malicious ad, injected content) calling `http://127.0.0.1:<port>` to read session data or send messages on your behalf.
+
+### Four gates, in order
+
+1. **Host admission (DSH 0.2.3+)**: `ctx.connection.requestRejection(req)` runs first; the host checks its Host fence, Origin fence and browser session cookie, and a rejected request is answered with 404.
+2. **Signed desktop fallback**: the desktop renderer requests from `dsh-app://app`, which is cross-origin to the host, so the Origin fence rejects it. It is admitted only when all three hold: `Origin: dsh-app://app`, header `X-DSH-Session-Card: desktop-v1`, and a valid signed cookie through `ctx.connection.authorizeIndex()`. Browser pages can neither forge that Origin nor obtain the cookie.
+3. **The route's own checks**: even after admission, the route requires a `127.0.0.1` peer, an exact `Host: 127.0.0.1:<webServer.port>`, an exact URL match, rejects `sec-fetch-site: cross-site`, and requires the custom header.
+4. **Older hosts**: before 0.2.3 there is no `connection` service, so the plugin falls back to gate 3 + `authorizeIndex()`, exactly like 0.1.12.
+
+### What this does not protect against
+
+- Any process already running as you on the same machine (it can read the DSH data directory directly).
+- Actions you explicitly approve inside DSH.
+
+### Version matrix
+
+| DSH version | Use | Why |
+| --- | --- | --- |
+| `>= 0.2.3` | **0.1.13** | hooks into `requestRejection` |
+| `0.2.2-rc.5` and older | 0.1.12 | no admission hook; `engines.dsh` blocks 0.1.13 there |
+
 ## Build & checks
 
 ```bash

@@ -81,19 +81,37 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 ## 0.1.13 变更
 
-0.1.13 起接入 DSH 0.2.3+ 的 `connection.requestRejection` 宿主准入，并把 `engines.dsh` 限定为 `>=0.2.3`。
-改动细节与兼容性说明见 [CHANGELOG.md](CHANGELOG.md)。
+- 接入 DSH 0.2.3+ 的 `ctx.connection.requestRejection` 宿主准入，把 Host / Origin / 浏览器 cookie 围栏作为第一道门。
+- `engines.dsh` 改为 `>=0.2.3`：低于该版本的 DSH 请继续用 0.1.12。
+- 修复围栏抛异常时的未处理 rejection 与 401 之后二次 `writeHead` 的崩溃。
+
+完整清单见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 安全模型
 
-浮窗需要让桌面端读取会话状态、发消息、处理授权，因此存在两个自定义 HTTP 路由（`…/desktop-sync`、`…/shortcut-settings`）。它们按下面的顺序收口：
+### 防的是什么
 
-1. **宿主准入检查（0.2.3+）**：先调用 DSH 的 `ctx.connection.requestRejection(req)`，即 Host 围栏、Origin 围栏与浏览器会话 cookie 校验；被拒绝的请求默认一律 404。
-2. **桌面签名兜底**：桌面端渲染进程从 `dsh-app://app` 发起请求，Origin 与 Host 不同源，Origin 围栏会拒绝它。只有同时满足「Origin 为 `dsh-app://app`」「带 `X-DSH-Session-Card: desktop-v1`」「通过 `ctx.connection.authorizeIndex()` 的签名 cookie 校验」时才放行——浏览器网页无法伪造 Origin，也拿不到 DSH 的签名 cookie。
-3. **路由自身的双保险**：即使宿主围栏放行，路由仍会校验来源必须是 `127.0.0.1`、`Host` 必须精确等于 `127.0.0.1:<port>`、URL 必须精确匹配、拒绝 `sec-fetch-site: cross-site`，并要求自定义头。
-4. 0.2.3 之前的版本没有 `connection` 服务时，退回第 3 步 + `authorizeIndex()` 的组合，效果与 0.1.12 相同。
+浮窗需要让桌面端读取会话、发送消息、处理授权，因此有两个自定义 HTTP 路由（`…/desktop-sync`、`…/shortcut-settings`）。
+要防的是**浏览器里的网页**（含恶意广告、被注入的页面）在用户不知情时通过 `http://127.0.0.1:<port>` 调用这些路由，读取会话内容或替你发消息。
 
-`engines.dsh` 已限定为 `>=0.2.3`：插件使用的准入钩子从该版本起提供。若你仍在 rc 版本上，请先升级 DSH 再安装本插件。
+### 四层收口
+
+1. **宿主准入（DSH 0.2.3+）**：先调用 `ctx.connection.requestRejection(req)`——宿主自身会校验 Host 围栏、Origin 围栏与浏览器会话 cookie；被拒绝的请求默认一律 404。
+2. **桌面签名兜底**：桌面渲染进程是从 `dsh-app://app` 发起的请求，Origin 与 Host 不同源，会被 Origin 围栏拒绝。只有同时满足「`Origin: dsh-app://app`」「`X-DSH-Session-Card: desktop-v1`」「`ctx.connection.authorizeIndex()` 的签名 cookie 校验通过」三条才放行。浏览器网页既不能伪造 Origin，也拿不到 DSH 的签名 cookie。
+3. **路由自身双保险**：即使宿主放行，路由仍要求来源是 `127.0.0.1`、`Host` 精确等于 `127.0.0.1:<webServer.port>`、URL 精确匹配、拒绝 `sec-fetch-site: cross-site`、并带自定义头。
+4. **老版本回退**：0.2.3 之前没有 `connection` 服务，退回第 3 层 + `authorizeIndex()`，行为与 0.1.12 相同。
+
+### 不防什么
+
+- 同一台机器、同一用户下已经能运行任意代码的进程（它能直接读 DSH 数据目录，绕过任何 HTTP 层防护）。
+- 用户主动在 DSH 里授权过的行为。
+
+### 版本对照
+
+| DSH 版本 | 用哪个版本 | 说明 |
+| --- | --- | --- |
+| `>= 0.2.3` | **0.1.13** | 接入 `requestRejection` 宿主准入 |
+| `0.2.2-rc.5` 及更早 | 0.1.12 | 没有准入钩子，靠双因素检查；`engines.dsh` 会让 0.1.13 无法安装 |
 
 ## 构建与自检
 
