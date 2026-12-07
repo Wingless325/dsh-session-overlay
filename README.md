@@ -8,14 +8,14 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH、把主窗口�
 
 > 窗口与事件代码基于 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，采用 MIT 许可证。
 
-## 打个赌
+## 打个赌（已认输）
 
 跟朋友打了个赌：**从 2026-12-02 起一周内到 20 star，他请我吃饭；到不了，我请他。**
 
-- 开始：2026-12-02；截止：**2026-12-09**
-- 现在：[![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
-- 你要是觉得它还有点用，点个 Star 就行——**只要 20 个**，多一个都算我赢。
-- 不管赌输赌赢，代码都会继续修；赢了我把那顿饭写进 Release 致谢。
+- 开始：2026-12-02；截止：2026-12-09
+- **结果（2026-12-07）：仓库 1 个 star。我输了，愿赌服输——准备请朋友吃饭了。** 🍽️
+- 星星数留在这里当个纪念：[![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
+- 赌局结束了，代码不会停：bug 继续修，版本继续发。
 
 ## 截图
 

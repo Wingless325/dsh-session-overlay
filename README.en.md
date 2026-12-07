@@ -6,14 +6,14 @@ A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appea
 
 > Window and event code is based on [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet), under the MIT License.
 
-## The bet
+## The bet (I lost)
 
 I made a bet with a friend: **if this repo reaches 20 stars within one week starting 2026-12-02, he buys me dinner; otherwise I buy him dinner.**
 
-- Start: 2026-12-02; deadline: **2026-12-09**
-- Right now: [![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
-- If you find it even slightly useful, a Star is enough — **20 is all I need**, one more and I'll never let him forget it.
-- Win or lose, the code keeps getting fixed; if I win, I'll put that dinner in the release notes.
+- Start: 2026-12-02; deadline: 2026-12-09
+- **Result as of 2026-12-07: 1 star. I lost. A bet is a bet — dinner is on me.** 🍽️
+- Kept here as a memento: [![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
+- The bet is over; the code keeps shipping.
 
 ## Screenshots
 
