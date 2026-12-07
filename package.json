@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-overlay",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "Windows 版 DeepSeek Harness 桌面端会话浮窗，支持进度、工具调用、授权与直接发消息。",
   "keywords": [
     "dsh",
@@ -46,7 +46,7 @@
   "license": "MIT",
   "engines": {
     "node": ">=22.12.0",
-    "dsh": ">=0.2.3"
+    "dsh": ">=0.2.2-rc.5"
   },
   "dependencies": {
     "@electron-internal/extract-zip": "^1.0.5",

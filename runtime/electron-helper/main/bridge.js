@@ -51,6 +51,8 @@ function createBridge({ prefix, token }) {
       return;
     }
     req.on('data', (chunk) => {
+      // 已经回过 413：后续 chunk 再进 writeHead 会抛 ERR_HTTP_HEADERS_SENT（进程级未捕获异常）。
+      if (res.headersSent) return;
       size += chunk.length;
       if (size > MAX_RESPONSE_BYTES) {
         chunks.length = 0;

@@ -77,12 +77,12 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.13 支持 Windows 上的 DSH 桌面端（要求 DSH `>=0.2.3`）。包清单列出的兼容版本从 `0.2.1-rc.3` 到 `0.2.3-alpha.3`，以 `package.json` 的 `dsh.compatibility.dshReleases` 为准。构建需要 Node.js `>=22.12`。
+0.1.14 支持 Windows 上的 DSH 桌面端（要求 DSH `>=0.2.2-rc.5`）。包清单列出的兼容版本从 `0.2.1-rc.3` 到 `0.2.3-alpha.3`，以 `package.json` 的 `dsh.compatibility.dshReleases` 为准。构建需要 Node.js `>=22.12`。
 
 ## 0.1.13 变更
 
 - 接入 DSH 0.2.3+ 的 `ctx.connection.requestRejection` 宿主准入，把 Host / Origin / 浏览器 cookie 围栏作为第一道门。
-- `engines.dsh` 改为 `>=0.2.3`：低于该版本的 DSH 请继续用 0.1.12。
+- `engines.dsh` 为 `>=0.2.2-rc.5`：0.2.2 没有 `requestRejection` 时自动退回双因素检查。
 - 修复围栏抛异常时的未处理 rejection 与 401 之后二次 `writeHead` 的崩溃。
 
 完整清单见 [CHANGELOG.md](CHANGELOG.md)。
@@ -99,7 +99,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 1. **宿主准入（DSH 0.2.3+）**：先调用 `ctx.connection.requestRejection(req)`——宿主自身会校验 Host 围栏、Origin 围栏与浏览器会话 cookie；被拒绝的请求默认一律 404。
 2. **桌面签名兜底**：桌面渲染进程是从 `dsh-app://app` 发起的请求，Origin 与 Host 不同源，会被 Origin 围栏拒绝。只有同时满足「`Origin: dsh-app://app`」「`X-DSH-Session-Card: desktop-v1`」「`ctx.connection.authorizeIndex()` 的签名 cookie 校验通过」三条才放行。浏览器网页既不能伪造 Origin，也拿不到 DSH 的签名 cookie。
 3. **路由自身双保险**：即使宿主放行，路由仍要求来源是 `127.0.0.1`、`Host` 精确等于 `127.0.0.1:<webServer.port>`、URL 精确匹配、拒绝 `sec-fetch-site: cross-site`、并带自定义头。
-4. **老版本回退**：0.2.3 之前没有 `connection` 服务，退回第 3 层 + `authorizeIndex()`，行为与 0.1.12 相同。
+4. **0.2.2 回退**：0.2.2 没有 `requestRejection`（或 `connection` 服务），退回第 3 层 + `authorizeIndex()`，行为与 0.1.12 相同；0.2.3+ 围栏放行后直接信任宿主判定。
 
 ### 不防什么
 
@@ -110,8 +110,8 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.2.3` | **0.1.13** | 接入 `requestRejection` 宿主准入 |
-| `0.2.2-rc.5` 及更早 | 0.1.12 | 没有准入钩子，靠双因素检查；`engines.dsh` 会让 0.1.13 无法安装 |
+| `>= 0.2.3` | **0.1.14** | 接入 `requestRejection` 宿主准入；围栏放行后不再重复 `authorizeIndex` |
+| `0.2.2-rc.5` ~ `0.2.2` | **0.1.14** | 没有准入钩子，走双因素检查 |
 
 ## 构建与自检
 

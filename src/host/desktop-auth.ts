@@ -70,7 +70,11 @@ export function authorizeDesktopRoute(
     return signedDesktopRequest ? true : deny();
   }
 
-  // 围栏放行（或宿主版本没有该 API）：本插件仍保留自身 Host/Origin/自定义头检查。
+  // 围栏放行：宿主已完成 Host / Origin / cookie 校验，本插件自身的回环、Host、Origin、
+  // 自定义头检查也已通过，无需再调 authorizeIndex 复核（rc.x 上信号可能不存在，重复校验会把
+  // 合法请求误判成 404）。
+  if (typeof ctx.connection?.requestRejection === 'function') return true;
+  // 0.2.2 及更早没有 requestRejection：退回原有的双因素检查（Peer 或 authorizeIndex 签名）。
   // The authenticated WebServer passes a Peer to required routes on 0.2.3-alpha.2 and later.
   if (peer !== undefined && peer !== null) return true;
   // Desktop's native proxy strips Origin and attaches a signed DSH session cookie.
