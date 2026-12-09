@@ -234,7 +234,12 @@ export async function handleCardRoutes(
     return okResult({ ...selection, sessions });
   }
   if (desktop && input.method === 'POST' && input.rest === 'card-open') {
-    const body = JSON.parse(input.body ?? 'null');
+    let body: any;
+    try {
+      body = JSON.parse(input.body ?? 'null');
+    } catch {
+      return invalidJson();
+    }
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.slice(0, 160) : '';
     if (!sessionId) return failResult('bad-request', '请选择会话');
     if (isArchived(sessionId)) return archived();
@@ -269,7 +274,12 @@ export async function handleCardRoutes(
     });
   }
   if (desktop && input.method === 'POST' && input.rest === 'card-open-cancel') {
-    const { id } = JSON.parse(input.body ?? '{}');
+    let id: unknown;
+    try {
+      ({ id } = JSON.parse(input.body ?? '{}'));
+    } catch {
+      return invalidJson();
+    }
     if (typeof id === 'string') desktop.cancel(id);
     return okResult({ ok: true });
   }

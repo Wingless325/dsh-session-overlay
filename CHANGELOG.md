@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.1.15 (2026-12-09)
+
+### 修复
+
+- `package-lock.json` 版本未跟随 `package.json`（0.1.13），导致 `npm ci` 与发布门禁失败；已同步到 0.1.15。
+- `card-open` / `card-open-cancel` 的裸 `JSON.parse` 改为 `try/catch`，非法 JSON 返回 400（`invalidJson`）而不是 500「会话浮窗请求失败」。
+- helper 关注通知的 `dispose()` 现在会 `clearTimeout` 并清空 timer，关窗后不再多发一次 `readProgress` IPC。
+
 ## 0.1.14 (2026-12-07)
 
 ### 兼容 DSH 0.2.2

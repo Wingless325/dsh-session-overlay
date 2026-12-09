@@ -139,7 +139,16 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
     run.question = question;
   }
 
-  return { setTarget, refreshSettings, dispose() { mode = 'off'; setTarget(null); } };
+  return {
+    setTarget,
+    refreshSettings,
+    dispose() {
+      mode = 'off';
+      clearTimeout(timer);
+      timer = undefined;
+      setTarget(null);
+    },
+  };
 }
 
 module.exports = { createFollowNotifications };

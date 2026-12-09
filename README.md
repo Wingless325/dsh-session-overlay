@@ -8,14 +8,14 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH、把主窗口�
 
 > 窗口与事件代码基于 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，采用 MIT 许可证。
 
-## 打个赌（提前认输）
+## 打个赌
 
 跟朋友打了个赌：**从 2026-12-02 起一周内到 20 star，他请我吃饭；到不了，我请他。**
 
-- 开始：2026-12-02；截止：2026-12-09
-- **结果（2026-12-07，比截止日提前两天）：仓库 1 个 star。我提前认输了——愿赌服输，准备请朋友吃饭了。** 🍽️
-- 星星数留在这里当个纪念：[![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
-- 赌局结束了，代码不会停：bug 继续修，版本继续发。
+- 开始：2026-12-02；截止：**2026-12-09**
+- 现在：[![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
+- 你要是觉得它还有点用，点个 Star 就行——**只要 20 个**，多一个都算我赢。
+- 不管赌输赌赢，代码都会继续修；赢了我把那顿饭写进 Release 致谢。
 
 ## 截图
 
@@ -77,7 +77,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.14 支持 Windows 上的 DSH 桌面端（要求 DSH `>=0.2.2-rc.5`）。包清单列出的兼容版本从 `0.2.1-rc.3` 到 `0.2.3-alpha.3`，以 `package.json` 的 `dsh.compatibility.dshReleases` 为准。构建需要 Node.js `>=22.12`。
+0.1.15 支持 Windows 上的 DSH 桌面端（要求 DSH `>=0.2.2-rc.5`）。包清单列出的兼容版本从 `0.2.1-rc.3` 到 `0.2.3-alpha.3`，以 `package.json` 的 `dsh.compatibility.dshReleases` 为准。构建需要 Node.js `>=22.12`。
 
 ## 0.1.13 变更
 
@@ -110,8 +110,8 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.2.3` | **0.1.14** | 接入 `requestRejection` 宿主准入；围栏放行后不再重复 `authorizeIndex` |
-| `0.2.2-rc.5` ~ `0.2.2` | **0.1.14** | 没有准入钩子，走双因素检查 |
+| `>= 0.2.3` | **0.1.15** | 接入 `requestRejection` 宿主准入；围栏放行后不再重复 `authorizeIndex` |
+| `0.2.2-rc.5` ~ `0.2.2` | **0.1.15** | 没有准入钩子，走双因素检查 |
 
 ## 构建与自检
 
