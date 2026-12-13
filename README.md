@@ -77,7 +77,13 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.16 支持 Windows 上的 DSH 桌面端。包清单列出的兼容版本从 `0.2.1-rc.3` 到 `0.3.0-rc.1`（含 0.3 系列），以 `package.json` 的 `dsh.compatibility.dshReleases` 为准。构建需要 Node.js `>=22.12`。
+0.1.17 支持 Windows 上的 DSH 桌面端，且只支持 **DSH `>= 0.3.0-rc.1`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准）。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+
+## 0.1.17 变更
+
+- 兼容声明收口：`dshReleases` 只保留 `0.3.0-rc.1`，`engines.dsh` 改为 `>=0.3.0-rc.1`，`engines.node` 对齐到 `>=24.22.3`；四个 DSH peer 依赖只接受 0.3 线。
+- 删除 0.2 的 `webServer.port` 回落：Host 校验只认 `webServer.getOrigin()`，宿主没提供就拒绝请求，不再猜端口放行。
+- 自检同步：`bridge-smoke` 增加「getOrigin 缺失一律 404」的断言。
 
 ## 0.1.16 变更
 
@@ -100,7 +106,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 1. **宿主准入（DSH 0.3）**：两条路由都以 `auth: 'required'` 注册，宿主先完成会话准入，未通过者到不了处理器。
 2. **桌面签名门**：来源必须是 `127.0.0.1`、`Host` 精确等于 `webServer.getOrigin()` 的 host、URL 精确匹配、`Origin` 缺失或 `dsh-app://app`、`sec-fetch-site` 不是 `cross-site`，并带 `X-DSH-Session-Card: desktop-v1`。
 3. **拒绝即 404**：签名门不通过时直接 404，且写响应前检查 `headersSent` / `writableEnded`，不会二次写头。
-4. **0.2 回退**：没有 `getOrigin` 的旧宿主用 `webServer.port` 拼出 `127.0.0.1:<port>`；两者都拿不到时拒绝请求。
+4. **宿主版本下限**：0.1.17 起只接受提供 `webServer.getOrigin()` 的宿主（即 DSH `>= 0.3.0-rc.1`）；拿不到 `getOrigin` 直接拒绝，不再回落到 0.2 的 `webServer.port`。
 
 ### 不防什么
 
@@ -111,8 +117,8 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.16** | 移除 `connection` 钩子，改走路由 `auth` + 自身签名门 |
-| `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15 | 旧宿主走 `requestRejection` |
+| `>= 0.3.0-rc.1` | **0.1.17** | 只走路由 `auth` + 自身签名门，无 0.2 回落 |
+| `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检
 

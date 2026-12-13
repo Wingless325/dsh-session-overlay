@@ -93,12 +93,12 @@ try {
   assert.deepEqual(heartbeats, ['selected', 'selected']);
   console.log('PASS a missing desktop signature fails closed without double-writing');
 
-  // 0.3 getOrigin 缺失时回落到 0.2 的 port；两者都缺失则拒绝。
+  // 0.1.17 起只认 0.3 的 getOrigin：缺失即拒绝（不再猜 0.2 的 port）。
   context.webServer = { port: 54321, register: webServer.register };
-  assert.equal(await desktopRequest(shortcuts), 200);
+  assert.equal(await desktopRequest(shortcuts), 404);
   context.webServer = { register: webServer.register };
   assert.equal(await desktopRequest(shortcuts), 404);
-  console.log('PASS host verification falls back to webServer.port and rejects when neither is available');
+  console.log('PASS host verification requires getOrigin and rejects when it is missing');
 } finally {
   unsubscribeHeartbeat();
   for (const dispose of disposers.reverse()) dispose();

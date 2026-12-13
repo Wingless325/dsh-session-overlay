@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.1.17 (2026-12-13)
+
+### 兼容声明收口（只支持 DSH 0.3）
+
+- `dsh.compatibility.dshReleases` 只保留 `0.3.0-rc.1`；`engines.dsh` 改为 `>=0.3.0-rc.1`，四个 DSH peer 依赖只接受 0.3 线。
+- `engines.node` 对齐 DSH 0.3 的要求：`>=24.22.3`。
+- 删除 0.2 的 `webServer.port` 回落：Host 校验只认 `webServer.getOrigin()`，缺失时直接拒绝，不再猜端口放行。
+- `bridge-smoke` 补「getOrigin 缺失一律 404」断言。
+
 ## 0.1.16 (2026-12-13)
 
 ### 兼容 DSH 0.3

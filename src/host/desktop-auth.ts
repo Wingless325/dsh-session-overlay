@@ -15,7 +15,7 @@ export function isWindowsDesktopHost(runtime = process): boolean {
  * DSH 0.3 移除了 connection.requestRejection()/authorizeIndex()，并把鉴权交给
  * webServer 路由的 auth 策略（本插件的路由声明为 required，由宿主完成会话校验）。
  * 因此这里只保留插件自己就能验证的「签名桌面请求」条件：
- * 回环地址 + 精确 Host（取自 webServer.getOrigin()，0.2 退回落 port）
+ * 回环地址 + 精确 Host（取自 webServer.getOrigin()）
  * + 精确 URL + Origin 为 dsh-app://app（或缺失）+ 自定义头 desktop-v1。
  * 浏览器网页既不能伪造 Origin，也不能在跨源请求里带上自定义头。
  */
@@ -47,21 +47,18 @@ export function authorizeDesktopRoute(
 }
 
 /**
- * 期望的 Host 头。0.3 用 webServer.getOrigin()（形如 http://127.0.0.1:54321），
- * 0.2 退回 webServer.port。两者都拿不到时返回 undefined（调用方拒绝，避免放行未校验主机）。
+ * 期望的 Host 头，只认 0.3 的 webServer.getOrigin()（形如 http://127.0.0.1:54321）。
+ * 0.2 的 port 回落在 0.1.17 起移除：拿不到 getOrigin 时返回 undefined，调用方一律拒绝，
+ * 不再猜端口放行。
  */
 function resolveExpectedHost(ctx: HostContext): string | undefined {
-  const webServer = ctx.webServer as { getOrigin?: () => unknown; port?: unknown };
-  if (typeof webServer.getOrigin === 'function') {
-    try {
-      const value = webServer.getOrigin();
-      if (typeof value === 'string' && value !== '') return new URL(value).host;
-    } catch {
-      // 落到 port 分支
-    }
+  const webServer = ctx.webServer as { getOrigin?: () => unknown };
+  if (typeof webServer.getOrigin !== 'function') return undefined;
+  try {
+    const value = webServer.getOrigin();
+    if (typeof value === 'string' && value !== '') return new URL(value).host;
+  } catch {
+    // 宿主还没准备好，按拒绝处理
   }
-  const port = webServer.port;
-  return Number.isInteger(port) && (port as number) > 0 && (port as number) < 65_536
-    ? '127.0.0.1:' + String(port)
-    : undefined;
+  return undefined;
 }
