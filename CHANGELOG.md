@@ -1,10 +1,18 @@
 # 更新记录
 
+## 0.1.18 (2026-12-13)
+
+### 修复透明浮窗吃鼠标、悬停失灵
+
+- 恢复默认整窗点击穿透，透明 padding 区域不再挡住 DSH 窗口；指针落在卡片 `[data-hit]` 区域时由渲染端接管，离开即恢复穿透。
+- 穿透状态用 `setIgnoreMouseEvents(true, { forward: true })`，指针移动仍能投递到渲染端，悬停命中测试与离开恢复不再失灵。
+- 插件加载时打印一行启动日志（dsh 0.3 / Node 版本），便于排查插件是否被加载。
+
 ## 0.1.17 (2026-12-13)
 
 ### 兼容声明收口（只支持 DSH 0.3）
 
-- `dsh.compatibility.dshReleases` 只保留 `0.3.0-rc.1`；`engines.dsh` 改为 `>=0.3.0-rc.1`，四个 DSH peer 依赖只接受 0.3 线。
+- `dsh.compatibility.dshReleases` 只保留 `0.3.0-rc.1`；`engines.dsh` 改为 `>=0.3.0-rc.1`。peer 依赖保留宽范围，避免 npm ci 在 registry 缺 0.3 peer 包时失败；真正的门禁是 engines 与 dshReleases。
 - `engines.node` 对齐 DSH 0.3 的要求：`>=24.22.3`。
 - 删除 0.2 的 `webServer.port` 回落：Host 校验只认 `webServer.getOrigin()`，缺失时直接拒绝，不再猜端口放行。
 - `bridge-smoke` 补「getOrigin 缺失一律 404」断言。

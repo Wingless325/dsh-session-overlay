@@ -23,6 +23,7 @@ export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'a
 export function apply(ctx: HostContext): void {
   if (!isWindowsDesktopHost()) return;
   const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-session-overlay', 'card.log'), base: ctx.logger });
+  log.info('[DSH 会话浮窗] 插件已加载（dsh 0.3 / Node ' + process.versions.node + '）');
   const cardFeed = createCardFeed({
     ctx,
     log,

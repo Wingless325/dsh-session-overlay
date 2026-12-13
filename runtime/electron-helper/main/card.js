@@ -334,8 +334,9 @@ function createCardWindows(onVisibilityStatus) {
     win.once('ready-to-show', () => {
       ready = true;
       managedBounds = win.getBounds();
-      // 关闭光标穿透：窗口始终接收鼠标，拖动/缩放/按钮在任何位置都能用。
-      win.setIgnoreMouseEvents(false);
+      // 默认整窗穿透；指针落到 [data-hit] 区域后由渲染端接管。forward 让
+      // 忽略鼠标时仍能收到移动事件，悬停检测/离开恢复才不会失灵。
+      applyMousePassthrough();
       updateVisibility();
     });
     const scheduleSave = () => {
@@ -490,9 +491,17 @@ function createCardWindows(onVisibilityStatus) {
     });
   }
 
-  // 不再做点击穿透：窗口始终接收鼠标（用户要求拖动/缩放随时可用）。
-  function setInteractive() {
-    if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(false);
+  // 点击穿透跟随渲染端命中测试：透明 padding 不吃鼠标，卡片本体可交互。
+  function applyMousePassthrough() {
+    if (!win || win.isDestroyed()) return;
+    win.setIgnoreMouseEvents(!interactive, { forward: true });
+  }
+
+  function setInteractive(on) {
+    const next = on === true;
+    if (next === interactive) return;
+    interactive = next;
+    applyMousePassthrough();
   }
 
   function setDesktopState(background, nextFullscreen, displayIds = [], nextDesktopWindow = 'visible') {
