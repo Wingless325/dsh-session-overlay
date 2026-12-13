@@ -77,11 +77,17 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.17 支持 Windows 上的 DSH 桌面端，且只支持 **DSH `>= 0.3.0-rc.1`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准）。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+0.1.18 支持 Windows 上的 DSH 桌面端，且只支持 **DSH `>= 0.3.0-rc.1`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准）。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+
+## 0.1.18 变更
+
+- 恢复默认整窗点击穿透：透明 padding 不再挡 DSH 的点击，指针落到卡片 `[data-hit]` 区域才接管，离开立即恢复。
+- 穿透用 `setIgnoreMouseEvents(true, { forward: true })`，悬停命中与离开恢复不再失灵（之前 `pointerdown` 的 `preventDefault` 会吞掉 `mouseleave`）。
+- 插件加载时打印启动日志（dsh 0.3 / Node 版本），便于确认插件是否被加载。
 
 ## 0.1.17 变更
 
-- 兼容声明收口：`dshReleases` 只保留 `0.3.0-rc.1`，`engines.dsh` 改为 `>=0.3.0-rc.1`，`engines.node` 对齐到 `>=24.22.3`；四个 DSH peer 依赖只接受 0.3 线。
+- 兼容声明收口：`dshReleases` 只保留 `0.3.0-rc.1`，`engines.dsh` 改为 `>=0.3.0-rc.1`，`engines.node` 对齐到 `>=24.22.3`；peer 依赖保留宽范围以免 `npm ci` 在 registry 缺 0.3 peer 包时失败。
 - 删除 0.2 的 `webServer.port` 回落：Host 校验只认 `webServer.getOrigin()`，宿主没提供就拒绝请求，不再猜端口放行。
 - 自检同步：`bridge-smoke` 增加「getOrigin 缺失一律 404」的断言。
 
@@ -106,7 +112,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 1. **宿主准入（DSH 0.3）**：两条路由都以 `auth: 'required'` 注册，宿主先完成会话准入，未通过者到不了处理器。
 2. **桌面签名门**：来源必须是 `127.0.0.1`、`Host` 精确等于 `webServer.getOrigin()` 的 host、URL 精确匹配、`Origin` 缺失或 `dsh-app://app`、`sec-fetch-site` 不是 `cross-site`，并带 `X-DSH-Session-Card: desktop-v1`。
 3. **拒绝即 404**：签名门不通过时直接 404，且写响应前检查 `headersSent` / `writableEnded`，不会二次写头。
-4. **宿主版本下限**：0.1.17 起只接受提供 `webServer.getOrigin()` 的宿主（即 DSH `>= 0.3.0-rc.1`）；拿不到 `getOrigin` 直接拒绝，不再回落到 0.2 的 `webServer.port`。
+4. **宿主版本下限**：0.1.18 起只接受提供 `webServer.getOrigin()` 的宿主（即 DSH `>= 0.3.0-rc.1`）；拿不到 `getOrigin` 直接拒绝，不再回落到 0.2 的 `webServer.port`。
 
 ### 不防什么
 
@@ -117,7 +123,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.17** | 只走路由 `auth` + 自身签名门，无 0.2 回落 |
+| `>= 0.3.0-rc.1` | **0.1.18** | 只走路由 `auth` + 自身签名门，无 0.2 回落 |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检
