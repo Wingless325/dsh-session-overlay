@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.1.16 (2026-12-13)
+
+### 兼容 DSH 0.3
+
+- 移除对 `ctx.connection.requestRejection()` / `authorizeIndex()` 的依赖：0.3 已删除这两个接口，路由鉴权改为由宿主按 `auth: 'required'` 完成会话准入。
+- Host 校验改用 `webServer.getOrigin()`（形如 `http://127.0.0.1:54321`），0.2 没有 `getOrigin` 时回落到 `webServer.port`；两者都拿不到时一律拒绝，不再放行未校验主机。
+- 桌面签名门保留：回环地址 + 精确 Host + 精确 URL + `Origin` 缺失或 `dsh-app://app` + `X-DSH-Session-Card: desktop-v1`；`sec-fetch-site: cross-site` 继续拒绝。
+- 拒绝路径只在响应未发送时写 404，避免二次 `writeHead`。
+- `bridge-smoke` 同步到 0.3 语义；兼容列表加入 `0.3.0-rc.1`。
+
 ## 0.1.15 (2026-12-09)
 
 ### 修复

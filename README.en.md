@@ -6,14 +6,14 @@ A floating session overlay for **DSH (DeepSeek Harness)**: a progress chip appea
 
 > Window and event code is based on [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet), under the MIT License.
 
-## The bet (I conceded early)
+## The bet
 
 I made a bet with a friend: **if this repo reaches 20 stars within one week starting 2026-12-02, he buys me dinner; otherwise I buy him dinner.**
 
-- Start: 2026-12-02; deadline: 2026-12-09
-- **Result as of 2026-12-07, two days before the deadline: 1 star. I conceded early — a bet is a bet, dinner is on me.** 🍽️
-- Kept here as a memento: [![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
-- The bet is over; the code keeps shipping.
+- Start: 2026-12-02; deadline: **2026-12-09**
+- Right now: [![GitHub Repo stars](https://img.shields.io/github/stars/Wingless325/dsh-session-overlay?style=social)](https://github.com/Wingless325/dsh-session-overlay/stargazers)
+- If you find it even slightly useful, a Star is enough — **20 is all I need**, one more and I'll never let him forget it.
+- Win or lose, the code keeps getting fixed; if I win, I'll put that dinner in the release notes.
 
 ## Screenshots
 
@@ -75,13 +75,14 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 After installing, **quit DSH completely and start it again**. The plugin mounts through `cordis.patch.yml`; both the package name and the bundle entry id are `dsh-session-overlay`.
 
-Version 0.1.11 requires DSH Desktop on Windows. The package manifest lists compatible releases from `0.2.1-rc.3` through `0.2.3-alpha.3` under `dsh.compatibility.dshReleases`. Building requires Node.js `>=22.12`.
+Version 0.1.16 supports DSH Desktop on Windows. The package manifest lists compatible releases from `0.2.1-rc.3` through `0.3.0-rc.1` under `dsh.compatibility.dshReleases`. Building requires Node.js `>=22.12`.
 
-## 0.1.13 changes
+## 0.1.16 changes
 
-- Integrates the DSH 0.2.3+ `ctx.connection.requestRejection` admission hook, so the Host / Origin / browser-cookie fence is the first gate.
-- `engines.dsh` is now `>=0.2.3`; hosts older than that should stay on 0.1.12.
-- Fixes an unhandled rejection when the fence throws, and a double `writeHead` after the 401 written by `authorizeIndex`.
+- DSH 0.3 compatibility: 0.3 removed `ctx.connection.requestRejection()` / `authorizeIndex()`; the host now enforces `auth: 'required'` on the routes instead.
+- Host verification reads `webServer.getOrigin()`; on 0.2 it falls back to `webServer.port`, and rejects when neither is available instead of skipping the check.
+- The desktop signature gate is unchanged: loopback peer + exact Host + exact URL + `Origin` missing or `dsh-app://app` + `X-DSH-Session-Card: desktop-v1`.
+- Denials only write 404 when the response is still writable, so `writeHead` never runs twice.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list.
 
@@ -94,10 +95,10 @@ The threat is a **web page in your browser** (malicious ad, injected content) ca
 
 ### Four gates, in order
 
-1. **Host admission (DSH 0.2.3+)**: `ctx.connection.requestRejection(req)` runs first; the host checks its Host fence, Origin fence and browser session cookie, and a rejected request is answered with 404.
-2. **Signed desktop fallback**: the desktop renderer requests from `dsh-app://app`, which is cross-origin to the host, so the Origin fence rejects it. It is admitted only when all three hold: `Origin: dsh-app://app`, header `X-DSH-Session-Card: desktop-v1`, and a valid signed cookie through `ctx.connection.authorizeIndex()`. Browser pages can neither forge that Origin nor obtain the cookie.
-3. **The route's own checks**: even after admission, the route requires a `127.0.0.1` peer, an exact `Host: 127.0.0.1:<webServer.port>`, an exact URL match, rejects `sec-fetch-site: cross-site`, and requires the custom header.
-4. **Older hosts**: before 0.2.3 there is no `connection` service, so the plugin falls back to gate 3 + `authorizeIndex()`, exactly like 0.1.12.
+1. **Host admission (DSH 0.3)**: both routes register with `auth: 'required'`, so the host settles session admission before any handler runs.
+2. **Desktop signature gate**: loopback peer, `Host` exactly equal to the host from `webServer.getOrigin()`, exact URL, `Origin` missing or `dsh-app://app`, `sec-fetch-site` not `cross-site`, plus `X-DSH-Session-Card: desktop-v1`.
+3. **Fail closed**: a signature mismatch answers 404 and never writes headers twice (`headersSent` / `writableEnded` are checked first).
+4. **0.2 fallback**: hosts without `getOrigin` derive the expected host from `webServer.port`; when neither is available the request is rejected.
 
 ### What this does not protect against
 
@@ -108,8 +109,8 @@ The threat is a **web page in your browser** (malicious ad, injected content) ca
 
 | DSH version | Use | Why |
 | --- | --- | --- |
-| `>= 0.2.3` | **0.1.13** | hooks into `requestRejection` |
-| `0.2.2-rc.5` and older | 0.1.12 | no admission hook; `engines.dsh` blocks 0.1.13 there |
+| `>= 0.3.0-rc.1` | **0.1.16** | route `auth` + the signature gate; no `connection` hooks |
+| `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15 | older hosts still use `requestRejection` |
 
 ## Build & checks
 

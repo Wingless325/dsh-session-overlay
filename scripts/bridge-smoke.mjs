@@ -26,34 +26,30 @@ const shortcuts = ROUTE_SEGMENT + '/shortcut-settings';
 const routes = new Map();
 const heartbeats = [];
 const disposers = [];
+const webOrigin = 'http://127.0.0.1:54321';
+const webServer = {
+  getOrigin() { return webOrigin; },
+  register(route) {
+    assert.equal(route.auth, 'required');
+    routes.set(route.path, route.handler);
+    return () => routes.delete(route.path);
+  },
+};
 const context = {
   effect(setup) { disposers.push(setup()); },
-  webServer: {
-    port: 54321,
-    register(route) {
-      assert.equal(route.auth, 'required');
-      routes.set(route.path, route.handler);
-      return () => routes.delete(route.path);
-    },
-  },
-  connection: {
-    authorizeIndex(req, res) {
-      if (req.headers.cookie === 'fixture-session=verified') return true;
-      res.writeHead(401).end();
-      return false;
-    },
-  },
+  webServer,
+  connection: {},
 };
 const selection = createCardDesktop(context);
 createCardShortcut(context);
 const unsubscribeHeartbeat = selection.onAuthenticatedHeartbeat(() => heartbeats.push(selection.selection().currentSessionId));
 
-async function desktopRequest(path, { method = 'GET', headers = {}, body, address = '127.0.0.1', admittedPeer } = {}) {
+async function desktopRequest(path, { method = 'GET', headers = {}, body, address = '127.0.0.1', url = path } = {}) {
   const { Readable } = await import('node:stream');
   const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
   Object.assign(req, {
     method,
-    url: path,
+    url,
     headers: { host: '127.0.0.1:54321', 'x-dsh-session-card': 'desktop-v1', ...headers },
     socket: { remoteAddress: address },
   });
@@ -63,7 +59,7 @@ async function desktopRequest(path, { method = 'GET', headers = {}, body, addres
     writableEnded: false,
     destroyed: false,
     writeHead(value) {
-      // 路由不得在 authorizeIndex 已写 401 之后再写一次 404：Node 会抛 ERR_STREAM_WRITE_AFTER_END。
+      // 任何路径都不得二次 writeHead：Node 会抛 ERR_STREAM_WRITE_AFTER_END。
       if (this.headersSent) throw new Error('double writeHead');
       this.headersSent = true;
       status = value;
@@ -71,65 +67,38 @@ async function desktopRequest(path, { method = 'GET', headers = {}, body, addres
     },
     end() { this.writableEnded = true; },
   };
-  await routes.get(path)(req, res, admittedPeer);
+  await routes.get(path)(req, res);
   return status;
 }
 
 try {
-  assert.equal(await desktopRequest(sync, { method: 'POST', body: { sessionId: 'untouched' } }), 401);
-  assert.equal(await desktopRequest(shortcuts), 401);
-  assert.equal(await desktopRequest(shortcuts, { headers: { origin: 'dsh-app://app' } }), 401);
-  const verified = { cookie: 'fixture-session=verified' };
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, host: 'invalid.test:54321' } }), 404);
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'https://invalid.test' } }), 404);
-  assert.equal(await desktopRequest(shortcuts, { headers: verified, address: '192.0.2.1' }), 404);
-  assert.equal(selection.selection().connected, false);
-  assert.deepEqual(heartbeats, []);
-  assert.equal(await desktopRequest(sync, { method: 'POST', headers: verified, body: { sessionId: 'selected' } }), 200);
+  // 0.3：路由由宿主完成 auth 准入，插件只验证「签名桌面请求」。
+  assert.equal(await desktopRequest(sync, { method: 'POST', body: { sessionId: 'selected' } }), 200);
   assert.equal(selection.selection().currentSessionId, 'selected');
-  assert.equal(await desktopRequest(shortcuts, { headers: verified }), 200);
-  assert.equal(await desktopRequest(sync, { method: 'POST', headers: verified, body: { sessionId: 'selected' } }), 200);
+  assert.equal(selection.selection().connected, true);
+  assert.equal(await desktopRequest(shortcuts), 200);
+  assert.equal(await desktopRequest(shortcuts, { headers: { origin: 'dsh-app://app' } }), 200);
+  assert.equal(await desktopRequest(sync, { method: 'POST', body: { sessionId: 'selected' } }), 200);
   assert.deepEqual(heartbeats, ['selected', 'selected']);
+  console.log('PASS signed desktop requests reach both routes once the host admits the session');
 
-  context.connection = {};
-  const admittedPeer = { id: 'desktop-client' };
+  // 签名条件缺失时一律 404，且绝不二次写响应头。
+  assert.equal(await desktopRequest(shortcuts, { headers: { 'x-dsh-session-card': 'web-v1' } }), 404);
+  assert.equal(await desktopRequest(shortcuts, { headers: { host: 'localhost:54321' } }), 404);
+  assert.equal(await desktopRequest(shortcuts, { headers: { host: '127.0.0.1:54322' } }), 404);
+  assert.equal(await desktopRequest(shortcuts, { headers: { origin: 'https://evil.test' } }), 404);
+  assert.equal(await desktopRequest(shortcuts, { headers: { 'sec-fetch-site': 'cross-site' } }), 404);
+  assert.equal(await desktopRequest(shortcuts, { address: '192.0.2.1' }), 404);
+  assert.equal(await desktopRequest(sync, { url: sync + '?x=1' }), 404);
+  assert.deepEqual(heartbeats, ['selected', 'selected']);
+  console.log('PASS a missing desktop signature fails closed without double-writing');
+
+  // 0.3 getOrigin 缺失时回落到 0.2 的 port；两者都缺失则拒绝。
+  context.webServer = { port: 54321, register: webServer.register };
+  assert.equal(await desktopRequest(shortcuts), 200);
+  context.webServer = { register: webServer.register };
   assert.equal(await desktopRequest(shortcuts), 404);
-  assert.equal(await desktopRequest(shortcuts, { admittedPeer, headers: { host: 'localhost:54321' } }), 404);
-  assert.equal(await desktopRequest(shortcuts, { admittedPeer }), 200);
-  assert.equal(await desktopRequest(sync, { method: 'POST', body: { sessionId: 'ignored' } }), 404);
-  assert.equal(await desktopRequest(sync, { method: 'POST', admittedPeer, body: { sessionId: 'new-host' } }), 200);
-  assert.equal(selection.selection().currentSessionId, 'new-host');
-  assert.deepEqual(heartbeats, ['selected', 'selected', 'new-host']);
-  console.log('PASS rc.x cookie and alpha.x WebServer peer both authenticate without bypassing the loopback Host fence');
-
-  // 0.2.3 起宿主提供 requestRejection：被拒的请求只对「签名桌面请求」放行，其余一律 404。
-  let rejection;  // undefined = 宿主放行
-  context.connection = {
-    requestRejection() { return rejection; },
-    authorizeIndex(req, res) {
-      if (req.headers.cookie === 'fixture-session=verified') return true;
-      res.writeHead(401).end();
-      return false;
-    },
-  };
-  rejection = { status: 403, message: 'origin fence' };
-  assert.equal(await desktopRequest(shortcuts, { headers: verified }), 404);
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' } }), 200);
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' }, admittedPeer: { id: 'p' } }), 200);
-  // 没有签名 cookie 时 authorizeIndex 会写 401；此时 deny() 不能再写 404（否则 ERR_STREAM_WRITE_AFTER_END）。
-  assert.equal(await desktopRequest(shortcuts, { headers: { origin: 'dsh-app://app' } }), 401);
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'https://evil.test' } }), 404);
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' }, address: '192.0.2.1' }), 404);
-  assert.equal(await desktopRequest(sync, { method: 'POST', headers: { ...verified, origin: 'dsh-app://app' }, body: { sessionId: 'hook' } }), 200);
-  rejection = undefined;
-  assert.equal(await desktopRequest(shortcuts, { headers: verified }), 200);
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, 'sec-fetch-site': 'cross-site' } }), 404);
-  console.log('PASS requestRejection gate keeps the signed desktop call and never bypasses the loopback Host fence');
-  context.connection.requestRejection = () => { throw new Error('fence crashed'); };
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' } }), 404);
-  context.connection.authorizeIndex = () => { throw new Error('cookie store crashed'); };
-  assert.equal(await desktopRequest(shortcuts, { headers: { ...verified, origin: 'dsh-app://app' } }), 404);
-  console.log('PASS a crashing admission hook fails closed and never double-writes the response');
+  console.log('PASS host verification falls back to webServer.port and rejects when neither is available');
 } finally {
   unsubscribeHeartbeat();
   for (const dispose of disposers.reverse()) dispose();

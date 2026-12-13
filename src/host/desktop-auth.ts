@@ -10,16 +10,14 @@ export function isWindowsDesktopHost(runtime = process): boolean {
 }
 
 /**
- * DSH 0.2.3 起，自定义路由不再享有隐含鉴权：宿主提供 connection.requestRejection()
- * （Host 围栏 + Origin 围栏 + 浏览器会话 cookie），本插件用它做第一道门。
+ * 自定义路由的桌面签名门。
  *
- * 桌面端渲染进程从 `dsh-app://app` 页面发起 fetch（Origin 与 Host 不同源），宿主的
- * Origin 围栏会拒绝这类请求。为保证浮窗继续可用，围栏拒绝时保留一条「签名桌面请求」
- * 兜底：Origin 必须是 dsh-app://app、带本插件自定义头、且通过宿主 authorizeIndex()
- * 的签名 cookie 校验。浏览器网页既不能伪造 Origin，也拿不到 DSH 的签名 cookie。
- *
- * 0.2.3 之前没有该服务的版本，退回原有的双因素检查：
- * 回环地址 + 精确 Host + 自定义头 + 签名 cookie。
+ * DSH 0.3 移除了 connection.requestRejection()/authorizeIndex()，并把鉴权交给
+ * webServer 路由的 auth 策略（本插件的路由声明为 required，由宿主完成会话校验）。
+ * 因此这里只保留插件自己就能验证的「签名桌面请求」条件：
+ * 回环地址 + 精确 Host（取自 webServer.getOrigin()，0.2 退回落 port）
+ * + 精确 URL + Origin 为 dsh-app://app（或缺失）+ 自定义头 desktop-v1。
+ * 浏览器网页既不能伪造 Origin，也不能在跨源请求里带上自定义头。
  */
 export function authorizeDesktopRoute(
   ctx: HostContext,
@@ -30,59 +28,40 @@ export function authorizeDesktopRoute(
 ): boolean {
   const address = req.socket.remoteAddress;
   const local = address === '127.0.0.1' || address === '::ffff:127.0.0.1';
-  const port = ctx.webServer.port;
+  const expectedHost = resolveExpectedHost(ctx);
   const origin = req.headers.origin;
   const deny = (): boolean => {
-    // authorizeIndex 可能已经写过 401；避免二次 writeHead 抛 ERR_STREAM_WRITE_AFTER_END。
     if (!res.headersSent && !res.writableEnded && !res.destroyed) sendJson(res, 404, { ok: false });
     return false;
   };
-  if (!local || !Number.isInteger(port) || port < 1 || port > 65_535 ||
-      req.headers.host !== '127.0.0.1:' + port || req.url !== path ||
+  if (!local || expectedHost === undefined ||
+      req.headers.host !== expectedHost || req.url !== path ||
       (origin !== undefined && origin !== 'dsh-app://app') ||
       req.headers['sec-fetch-site'] === 'cross-site' ||
       req.headers['x-dsh-session-card'] !== 'desktop-v1') {
     return deny();
   }
+  // 路由本身以 auth: 'required' 交给宿主完成会话准入；到这里只剩签名桌面请求。
+  void peer;
+  return true;
+}
 
-  // 宿主准入围栏（0.2.3+）：拒绝说明 Host/Origin/cookie 至少一项不合规。
-  let rejection: unknown;
-  let fenceCrashed = false;
-  if (typeof ctx.connection?.requestRejection === 'function') {
+/**
+ * 期望的 Host 头。0.3 用 webServer.getOrigin()（形如 http://127.0.0.1:54321），
+ * 0.2 退回 webServer.port。两者都拿不到时返回 undefined（调用方拒绝，避免放行未校验主机）。
+ */
+function resolveExpectedHost(ctx: HostContext): string | undefined {
+  const webServer = ctx.webServer as { getOrigin?: () => unknown; port?: unknown };
+  if (typeof webServer.getOrigin === 'function') {
     try {
-      rejection = ctx.connection.requestRejection(req);
+      const value = webServer.getOrigin();
+      if (typeof value === 'string' && value !== '') return new URL(value).host;
     } catch {
-      // 围栏自身抛异常时不走签名兜底，直接拒绝：宁可 404，也不让坏掉的围栏变成放行。
-      fenceCrashed = true;
+      // 落到 port 分支
     }
   }
-  if (fenceCrashed) return deny();
-  if (rejection !== undefined && rejection !== null) {
-    // 桌面渲染进程的 dsh-app://app 请求会被 Origin 围栏拦下，仅对「签名桌面请求」放行。
-    let signedDesktopRequest = false;
-    if (origin === 'dsh-app://app' && typeof ctx.connection?.authorizeIndex === 'function') {
-      try {
-        signedDesktopRequest = ctx.connection.authorizeIndex(req, res) === true;
-      } catch {
-        signedDesktopRequest = false;
-      }
-    }
-    return signedDesktopRequest ? true : deny();
-  }
-
-  // 围栏放行：宿主已完成 Host / Origin / cookie 校验，本插件自身的回环、Host、Origin、
-  // 自定义头检查也已通过，无需再调 authorizeIndex 复核（rc.x 上信号可能不存在，重复校验会把
-  // 合法请求误判成 404）。
-  if (typeof ctx.connection?.requestRejection === 'function') return true;
-  // 0.2.2 及更早没有 requestRejection：退回原有的双因素检查（Peer 或 authorizeIndex 签名）。
-  // The authenticated WebServer passes a Peer to required routes on 0.2.3-alpha.2 and later.
-  if (peer !== undefined && peer !== null) return true;
-  // Desktop's native proxy strips Origin and attaches a signed DSH session cookie.
-  // authorizeIndex checks that cookie on rc.x, where custom routes have no implicit auth.
-  if (typeof ctx.connection?.authorizeIndex !== 'function') return deny();
-  try {
-    return ctx.connection.authorizeIndex(req, res) === true;
-  } catch {
-    return deny();
-  }
+  const port = webServer.port;
+  return Number.isInteger(port) && (port as number) > 0 && (port as number) < 65_536
+    ? '127.0.0.1:' + String(port)
+    : undefined;
 }
