@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-overlay",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "Windows 版 DeepSeek Harness 桌面端会话浮窗，支持进度、工具调用、授权与直接发消息。",
   "keywords": [
     "dsh",
@@ -62,7 +62,9 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.3.0-rc.1": "compatible"
+        "0.3.0-rc.1": "compatible",
+        "0.3.0-rc.2": "compatible",
+        "0.3.0-rc.3": "compatible"
       }
     },
     "client": {

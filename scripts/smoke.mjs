@@ -26,7 +26,7 @@ const lock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8
 check('锁文件版本与发布版本一致', lock.version === pkg.version && lock.packages?.['']?.version === pkg.version);
 check('锁定的构建版本与 package.json 一致', ['tsdown', 'rolldown'].every((name) => lock.packages?.['node_modules/' + name]?.version === pkg.devDependencies?.[name]));
 check('files 含 runtime', (pkg.files ?? []).includes('runtime/electron-helper'));
-check('compat 只声明 0.3.0-rc.1', JSON.stringify(Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})) === '["0.3.0-rc.1"]');
+check('compat 声明 0.3.0-rc.1~rc.3', JSON.stringify(Object.keys(pkg.dsh?.compatibility?.dshReleases ?? {})) === '["0.3.0-rc.1","0.3.0-rc.2","0.3.0-rc.3"]');
 check('engines 对齐 DSH 0.3 / Node 24.22.3', pkg.engines?.dsh === '>=0.3.0-rc.1' && pkg.engines?.node === '>=24.22.3');
 
 const patch = readFileSync(path.join(root, 'cordis.patch.yml'), 'utf8');

@@ -39,7 +39,7 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 - **Chat and attachments**: start a session, send text and attach files. Paste screenshots or drag files in from Explorer, then preview or remove them before sending. Enter sends and Shift+Enter inserts a newline.
 - **Local and private**: the overlay talks to DSH only over `127.0.0.1` with a one-shot token generated on each launch; it makes no network requests beyond DSH itself and the local loopback.
 - **Unread result reminders**: completion and failure notices survive a DSH restart. Unread completions clear when you reach the latest reply in the main window or in the expanded overlay.
-- **Fully interactive**: drag the title bar to move, drag window edges to resize. An early version tried click-through, but it conflicts with drag/resize (once the pointer leaves, no events arrive and resizing only moves a few pixels), so it was removed — the overlay now always receives mouse input.
+- **Click-through by default, takes over on card hit**: transparent padding no longer blocks DSH; the overlay only receives mouse input while the pointer is on the card and restores click-through on leave; drag/resize uses pointer capture so events are not lost.
 - **Pause and automatic display**: pause automatic display for 30 minutes or resume it in *Settings → Session overlay*. With DSH in the background, the overlay can show automatically, only during an active task, or only when a question or approval is pending.
 - **Monitors and privacy**: pin the overlay to a display. Fullscreen hides the overlay only on its own monitor. Compact privacy shows the stage, elapsed time, and counts and keeps conversation details in the expanded panel.
 - **Pending work**: answer questions from the overlay, or choose "allow once" / "deny" for the tool approval DSH is showing.
@@ -75,7 +75,13 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 After installing, **quit DSH completely and start it again**. The plugin mounts through `cordis.patch.yml`; both the package name and the bundle entry id are `dsh-session-overlay`.
 
-Version 0.1.16 supports DSH Desktop on Windows. The package manifest lists compatible releases from `0.2.1-rc.3` through `0.3.0-rc.1` under `dsh.compatibility.dshReleases`. Building requires Node.js `>=22.12`.
+Version 0.1.20 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.3`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+
+## 0.1.20 changes
+
+- Fixes the overlay getting stuck on "reconnecting to main window" and failing session switches/approvals while DSH's main window is minimized or occluded: desktop sync is now a 12s long-poll (25s timeout with explicit abort), so it no longer relies on the 1.2s heartbeat timer that Chromium throttles when hidden; interaction state and new approvals are delivered immediately even while a long-poll is pending.
+- Fixes occasional `bridge request timeout` on progress refreshes: the helper's `card-progress` / `card-activity` timeout is raised from 11s to 30s, matching the host's 8s wait + 20s AbortSignal.
+- Compatibility declarations add `0.3.0-rc.2` and `0.3.0-rc.3`; `bridge-smoke` gains a desktop long-poll case (stays connected while pending, navigation wakes it immediately).
 
 ## 0.1.16 changes
 
@@ -109,7 +115,7 @@ The threat is a **web page in your browser** (malicious ad, injected content) ca
 
 | DSH version | Use | Why |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.16** | route `auth` + the signature gate; no `connection` hooks |
+| `>= 0.3.0-rc.1` | **0.1.20** | route `auth` + the signature gate; no `connection` hooks; 0.3.0-rc.1~rc.3 declared |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15 | older hosts still use `requestRejection` |
 
 ## Build & checks
@@ -140,7 +146,7 @@ npm pack --dry-run    # inspect the published contents (prepack bundles automati
 ## Known limitations
 
 - Questions and approvals share the pending queue with the main DSH UI. Multiple pending requests in one session are handled one after another.
-- The overlay always receives mouse input: the desktop area it covers cannot be clicked through to the window below (the price of reliable dragging/resizing).
+- The overlay is click-through by default and only takes over the mouse while the pointer is on the card; transparent areas outside the card click through to the window below.
 - Fullscreen is detected by "the foreground window covers its display", so a few borderless maximized windows may be treated as fullscreen.
 - Windows desktop only; a newly downloaded Electron runtime is about 150 MB compressed (about 350 MB unpacked) and lives in `$DSH_HOME/dsh-session-overlay/electron`. An existing complete runtime can still be reused.
 

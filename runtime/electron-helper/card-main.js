@@ -46,7 +46,7 @@ app.whenReady().then(() => {
   const sessionMutes = createSessionMutes(app.getPath('userData'));
   const notifications = createFollowNotifications({
     isMuted: sessionMutes.isMuted,
-    readProgress: (since) => request('card-progress', { since }, undefined, 11_000),
+    readProgress: (since) => request('card-progress', { since }, undefined, 30_000),
     settings: display.state,
     notify(content, target) {
       if (!Notification.isSupported()) return;
@@ -125,7 +125,7 @@ app.whenReady().then(() => {
     let revision = -1;
     let delay = 250;
     try {
-      const state = await request('card-activity', { since }, undefined, 11_000);
+      const state = await request('card-activity', { since }, undefined, 30_000);
       if (quitting || epoch !== activityEpoch) return;
       if (!Number.isSafeInteger(state?.revision) || typeof state.running !== 'boolean' || typeof state.pending !== 'boolean') {
         throw new Error('invalid activity snapshot');
@@ -199,7 +199,7 @@ app.whenReady().then(() => {
   handle('dsh-card:history', (session, before) => request('card-history', { session, ...(before === undefined ? {} : { before }) }));
   handle('dsh-card:subagent', (session, child) => request('card-subagent', { session, child }));
   handle('dsh-card:state', (session, since) => request('card-state', { session, since }));
-  handle('dsh-card:progress', (since) => request('card-progress', { since }, undefined, 11_000));
+  handle('dsh-card:progress', (since) => request('card-progress', { since }, undefined, 30_000));
   handle('dsh-card:follow-task', (task) => notifications.setTarget(task));
   handle('dsh-card:session-mutes', () => sessionMutes.list());
   handle('dsh-card:session-mute', (sessionId, muted) => sessionMutes.change(sessionId, muted));

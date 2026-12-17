@@ -1,5 +1,16 @@
 # 更新记录
 
+## 0.1.20 (2026-12-17)
+
+### 修复：主窗口隐藏时浮窗掉线、进度刷新超时；兼容 DSH 0.3.0-rc.3
+
+- 桌面同步改为长轮询：客户端发 `wait: 12_000`，宿主最长挂 `MAX_SYNC_WAIT = 25_000`；挂起期间计为已连接（`activePolls > 0`），不再依赖隐藏窗口时被 Chromium 节流到 60 秒的 1.2s 心跳。`navigate()` / `decide()` 会立刻唤醒等待中的同步请求；客户端在交互状态变化（`sessionStatus`）或会话目标变化时主动 abort 当前长轮询并重发，新的授权/提问不再等 12 秒。
+- 宿主接受同步请求后先更新 `connected` / `lastPoll` / `activePolls` 并立即通知一次 `desktopHeartbeats`，再进入等待；请求结束在 `finally` 里递减 `activePolls`、刷新 `lastPoll` 并安排 `expireHeartbeat`。
+- helper（`runtime/electron-helper/card-main.js`）的 `card-progress` / `card-activity` 超时从 11 秒提高到 30 秒，匹配宿主的 8 秒等待与 20 秒 `AbortSignal`，消除 `bridge request timeout`。
+- `package.json`：`dsh.compatibility.dshReleases` 加入 `0.3.0-rc.2`、`0.3.0-rc.3`；`package-lock.json` 同步 0.1.20。
+- `scripts/bridge-smoke.mjs` 新增桌面长轮询用例：等待期间 `connected === true`，`navigate()` 立即唤醒并返回目标，ack 可清理 pending。
+- README 中英双语更新 0.1.20 变更、版本对照与已知限制（默认点击穿透、命中卡片才接管鼠标）。
+
 ## 0.1.19 (2026-12-13)
 
 ### 文档同步

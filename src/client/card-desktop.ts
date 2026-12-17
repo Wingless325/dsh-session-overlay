@@ -78,6 +78,7 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
     let stopped = false;
     let inFlight = false;
     let again = false;
+    let controller: AbortController | undefined;
     let ack: string | undefined;
     let receipt: InteractionReceipt | undefined;
 
@@ -224,14 +225,21 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
 
     async function sync(force = false): Promise<void> {
       if (stopped) return;
-      if (inFlight) {
-        again = again || force || JSON.stringify(activeSession()) !== lastSent;
-        return;
-      }
       const selection = activeSession();
       const signature = JSON.stringify(selection);
+      if (inFlight) {
+        if (force || signature !== lastSent) {
+          again = true;
+          controller?.abort();
+        }
+        return;
+      }
       if (!force && signature === lastSent) return;
+      let completed = false;
       inFlight = true;
+      const current = new AbortController();
+      controller = current;
+      const abortTimer = setTimeout(() => current.abort(), 25_000);
       try {
         const result = await fetch(ROUTE_SEGMENT + '/desktop-sync', {
           method: 'POST',
@@ -243,8 +251,9 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
             ack,
             receipt,
             interactions: interactions(),
+            wait: 12_000,
           }),
-          signal: AbortSignal.timeout(3500),
+          signal: current.signal,
           cache: 'no-store',
         });
         if (!result.ok || stopped) return;
@@ -271,11 +280,14 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
           ack = target.id;
           again = true;
         }
+        completed = true;
       } catch {
         // The Desktop Host may still be starting; the next heartbeat retries.
       } finally {
+        clearTimeout(abortTimer);
+        if (controller === current) controller = undefined;
         inFlight = false;
-        if (again) {
+        if (again || (completed && !stopped)) {
           again = false;
           void sync(true);
         }
@@ -286,7 +298,7 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
       clearTimeout(timer);
       if (stopped) return;
       timer = setTimeout(() => {
-        void sync(true);
+        void sync();
         reschedule();
       }, 1200);
     }
@@ -304,6 +316,7 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      controller?.abort();
       stopApprovalFocus();
       unsubscribe();
       unsubscribeSelection?.();

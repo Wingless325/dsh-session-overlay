@@ -18,6 +18,7 @@ export type DesktopTarget = {
 const SYNC_PATH = ROUTE_SEGMENT + '/desktop-sync';
 const TARGET_TTL = 20_000;
 const INTERACTION_TTL = 6_000;
+const MAX_SYNC_WAIT = 25_000;
 
 export function createCardDesktop(
   ctx: HostContext,
@@ -35,9 +36,38 @@ export function createCardDesktop(
   let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
   let interactions = new Map<string, CardInteraction>();
   const commands = new Map<string, { command: InteractionCommand; finish: (ok: boolean) => void }>();
+  let activePolls = 0;
+  const syncWaiters = new Set<() => void>();
+
+  function wakeSyncWaiters() {
+    for (const wake of [...syncWaiters]) wake();
+  }
 
   function isConnected(now = Date.now()): boolean {
-    return connected && now - lastPoll < INTERACTION_TTL;
+    return connected && (activePolls > 0 || now - lastPoll < INTERACTION_TTL);
+  }
+
+  function hasDeliverable(): boolean {
+    return Boolean(pending) || [...commands.values()].some((item) => item.command.expiresAt > Date.now());
+  }
+
+  function waitForSyncResult(waitMs: number, res: ServerResponse): Promise<void> {
+    if (waitMs <= 0 || hasDeliverable()) return Promise.resolve();
+    return new Promise((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        syncWaiters.delete(wake);
+        res.off('close', finish);
+        resolve();
+      };
+      const wake = () => finish();
+      syncWaiters.add(wake);
+      const timer = setTimeout(finish, waitMs);
+      res.once('close', finish);
+    });
   }
 
   function notifySelection() {
@@ -54,6 +84,7 @@ export function createCardDesktop(
   }
 
   function expireHeartbeat() {
+    if (activePolls > 0) return;
     const remaining = INTERACTION_TTL - (Date.now() - lastPoll);
     if (remaining <= 0) expireConnection();
     else heartbeatTimer = setTimeout(expireHeartbeat, remaining).unref();
@@ -71,6 +102,7 @@ export function createCardDesktop(
             return;
           }
           if (!authorizeDesktopRoute(ctx, SYNC_PATH, req, res, peer)) return;
+          let counted = false;
           try {
             const body = JSON.parse(await readBody(req, 1024 * 1024));
             if (body?.sessionId !== null && (typeof body?.sessionId !== 'string' || body.sessionId.length > 160)) {
@@ -91,8 +123,10 @@ export function createCardDesktop(
             if (!connected) log?.info('[DSH 会话浮窗] 主窗口同步已连接');
             connected = true;
             lastPoll = Date.now();
+            activePolls += 1;
+            counted = true;
             clearTimeout(heartbeatTimer);
-            heartbeatTimer = setTimeout(expireHeartbeat, INTERACTION_TTL).unref();
+            heartbeatTimer = undefined;
             if (pending && (pending.id === body.ack || pending.expiresAt <= lastPoll)) pending = undefined;
             if (Array.isArray(body.interactions)) {
               interactions = new Map(body.interactions.map((item: CardInteraction) => [item.sessionId, item]));
@@ -102,11 +136,25 @@ export function createCardDesktop(
               if (active && active.command.expiresAt > Date.now()) active.finish(body.receipt.ok);
             }
             if (changed) notifySelection();
-            const command = [...commands.values()].find((item) => item.command.expiresAt > Date.now())?.command;
-            sendJson(res, 200, { target: pending ?? null, command: command ?? null }, { 'Cache-Control': 'no-store' });
             for (const listener of desktopHeartbeats) listener();
+            const waitMs = Math.max(0, Math.min(MAX_SYNC_WAIT, Number(body.wait) || 0));
+            try {
+              await waitForSyncResult(waitMs, res);
+            } finally {
+              const command = [...commands.values()].find((item) => item.command.expiresAt > Date.now())?.command;
+              if (!res.destroyed && !res.writableEnded) {
+                sendJson(res, 200, { target: pending ?? null, command: command ?? null }, { 'Cache-Control': 'no-store' });
+              }
+            }
           } catch {
             if (!res.destroyed && !res.writableEnded) sendJson(res, 400, { ok: false });
+          } finally {
+            if (counted) {
+              activePolls -= 1;
+              lastPoll = Date.now();
+              clearTimeout(heartbeatTimer);
+              heartbeatTimer = setTimeout(expireHeartbeat, INTERACTION_TTL).unref();
+            }
           }
         },
       });
@@ -122,6 +170,7 @@ export function createCardDesktop(
   function navigate(target: DesktopTarget) {
     const id = randomUUID();
     pending = { ...target, id, expiresAt: Date.now() + TARGET_TTL };
+    wakeSyncWaiters();
     return { id, connected: isConnected() };
   }
 
@@ -186,6 +235,7 @@ export function createCardDesktop(
         };
         const timer = setTimeout(() => finish(false), INTERACTION_TTL);
         commands.set(command.id, { command, finish });
+        wakeSyncWaiters();
       });
     },
     navigate,

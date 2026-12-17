@@ -93,6 +93,48 @@ try {
   assert.deepEqual(heartbeats, ['selected', 'selected']);
   console.log('PASS a missing desktop signature fails closed without double-writing');
 
+  // 长轮询：挂起期间保持已连接，命令/跳转到达时立即返回。
+  {
+    const { Readable } = await import('node:stream');
+    const req = Readable.from([Buffer.from(JSON.stringify({ sessionId: 'selected', wait: 4000 }))]);
+    Object.assign(req, {
+      method: 'POST',
+      url: sync,
+      headers: { host: '127.0.0.1:54321', 'x-dsh-session-card': 'desktop-v1' },
+      socket: { remoteAddress: '127.0.0.1' },
+    });
+    let status;
+    let payload = '';
+    const res = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      writeHead(value) {
+        if (this.headersSent) throw new Error('double writeHead');
+        this.headersSent = true;
+        status = value;
+        return this;
+      },
+      end(chunk) { this.writableEnded = true; payload = String(chunk ?? ''); },
+      once() {},
+      off() {},
+    };
+    const startedAt = Date.now();
+    const pending = routes.get(sync)(req, res);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(selection.selection().connected, true);
+    const navigated = selection.navigate({ sessionId: 'jump' });
+    await pending;
+    assert.equal(status, 200);
+    assert.ok(Date.now() - startedAt < 2000, 'long-poll wakes on navigate');
+    const body = JSON.parse(payload);
+    assert.equal(body.target.sessionId, 'jump');
+    assert.equal(body.target.id, navigated.id);
+    assert.equal(await desktopRequest(sync, { method: 'POST', body: { sessionId: 'selected', ack: navigated.id } }), 200);
+    assert.equal(await desktopRequest(sync, { method: 'POST', body: { sessionId: 'selected' } }), 200);
+    console.log('PASS desktop long-poll keeps the connection alive and wakes for navigation');
+  }
+
   // 0.1.17 起只认 0.3 的 getOrigin：缺失即拒绝（不再猜 0.2 的 port）。
   context.webServer = { port: 54321, register: webServer.register };
   assert.equal(await desktopRequest(shortcuts), 404);
