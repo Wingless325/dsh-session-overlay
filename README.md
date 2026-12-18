@@ -77,7 +77,15 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.20 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.3`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1`**。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+0.1.21 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.4`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1`**。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+
+## 0.1.21 变更
+
+- 修复 0.1.20 的回归：长轮询请求遇到非 2xx、网络异常或 25 秒超时时会结束同步；以前由于 `lastSent` 未变，1.2 秒调度里的普通 `sync()` 直接返回，浮窗就一直卡在「主界面正在重连」。现在失败后下一拍会强制重试，成功后恢复正常的立即续发。
+- 修复 `openSession()` 抛异常时跳转目标不重试的问题（同样转成重试标记）。
+- 兼容 DSH `0.3.0-rc.4`（`dshReleases` 增加 `0.3.0-rc.4: compatible`）；对照 rc.4 实际契约核对 `webServer.getOrigin()`、路由 `auth: 'required'`、`uiWorkspace.openSession()` 与会话列表 `retainedBy` 字段，未变。
+- 移除宿主 `inject` 中已无用的 `connection`。
+- 优化：滚动会话时不再为每条 `scroll` 事件重算可见回复并 abort 在飞的长轮询——`publish` 合并到单个微任务、滚动测量节流到每 200ms 一次；同一会话仅 `viewedReplies` 变化时等待当前响应再续发，只有强制唤醒（焦点/可见性/授权状态变化）或切换会话才立即打断长轮询。长轮询挂起期间 1.2s 定时器不再重复计算可见会话。
 
 ## 0.1.20 变更
 
@@ -129,7 +137,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.20** | 只走路由 `auth` + 自身签名门，无 0.2 回落；已声明兼容 0.3.0-rc.1~rc.3 |
+| `>= 0.3.0-rc.1` | **0.1.21** | 只走路由 `auth` + 自身签名门，无 0.2 回落；已声明兼容 0.3.0-rc.1~rc.4 |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检

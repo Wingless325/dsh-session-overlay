@@ -126,6 +126,17 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
     let approvalTimer: ReturnType<typeof setTimeout> | undefined;
     let unsubscribeApproval: (() => void) | undefined;
     let lastSent: string | undefined;
+    // A failed long poll must not end the sync loop: once lastSent matches the
+    // current selection the idle reschedule is a no-op, so remember the failure
+    // and let the next 1.2s tick force a fresh heartbeat.
+    let retrying = false;
+    // Selection that the pending long poll was actually sent with. Scrolling the
+    // conversation only changes viewedReplies; aborting the poll for that would
+    // fire a fresh POST for every scroll event.
+    let inFlightSignature: string | undefined;
+    let inFlightSessionId: string | null | undefined;
+    let publishQueued = false;
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 
     function visibleReplies(sessionId: string): string[] {
       if (document.visibilityState !== 'visible' || !document.hasFocus()) return [];
@@ -228,15 +239,23 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
       const selection = activeSession();
       const signature = JSON.stringify(selection);
       if (inFlight) {
-        if (force || signature !== lastSent) {
+        if (force) {
           again = true;
           controller?.abort();
+        } else if (signature !== inFlightSignature) {
+          // The pending poll carries an older selection. Switching sessions
+          // restarts it at once; more replies scrolling into view are picked up
+          // by the chained sync as soon as the current response returns.
+          again = true;
+          if (selection.sessionId !== inFlightSessionId) controller?.abort();
         }
         return;
       }
-      if (!force && signature === lastSent) return;
+      if (!force && signature === lastSent && !retrying) return;
       let completed = false;
       inFlight = true;
+      inFlightSignature = signature;
+      inFlightSessionId = selection.sessionId;
       const current = new AbortController();
       controller = current;
       const abortTimer = setTimeout(() => current.abort(), 25_000);
@@ -256,13 +275,18 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
           signal: current.signal,
           cache: 'no-store',
         });
-        if (!result.ok || stopped) return;
+        if (stopped) return;
+        if (!result.ok) {
+          retrying = true;
+          return;
+        }
         const { target, command } = (await result.json()) as {
           target: Navigation | null;
           command?: InteractionCommand | null;
         };
         if (stopped) return;
         lastSent = signature;
+        retrying = false;
         if (command && command.expiresAt > Date.now() && command.id !== receipt?.id) {
           receipt = { id: command.id, ok: await settle(command) };
           again = true;
@@ -273,6 +297,7 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
             ctx.uiWorkspace.openSession(target.sessionId);
           } catch {
             console.warn('[DSH 会话浮窗] 暂时无法定位会话，稍后重试');
+            retrying = true;
             return;
           }
           navigating = target.id;
@@ -283,6 +308,7 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
         completed = true;
       } catch {
         // The Desktop Host may still be starting; the next heartbeat retries.
+        if (!stopped) retrying = true;
       } finally {
         clearTimeout(abortTimer);
         if (controller === current) controller = undefined;
@@ -298,11 +324,29 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
       clearTimeout(timer);
       if (stopped) return;
       timer = setTimeout(() => {
-        void sync();
+        // While a long poll is pending nothing can be sent; the response chain
+        // calls sync again. Only idle or failed states need the timer.
+        if (!inFlight) void sync();
         reschedule();
       }, 1200);
     }
-    const publish = () => queueMicrotask(() => void sync());
+    const publish = () => {
+      if (publishQueued) return;
+      publishQueued = true;
+      queueMicrotask(() => {
+        publishQueued = false;
+        if (!stopped) void sync();
+      });
+    };
+    // Scroll events arrive dozens of times per second; measure visible replies
+    // at most every 200ms instead of once per event.
+    const onScroll = () => {
+      if (scrollTimer) return;
+      scrollTimer = setTimeout(() => {
+        scrollTimer = undefined;
+        publish();
+      }, 200);
+    };
     const wake = () => void sync(true);
     const unsubscribe = ctx.sessions.list.subscribe(publish);
     const unsubscribeSelection = ctx.uiWorkspace.selection?.subscribe(publish);
@@ -310,12 +354,14 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
     window.addEventListener('focus', wake);
     window.addEventListener('blur', wake);
     document.addEventListener('visibilitychange', wake);
-    document.addEventListener('scroll', publish, true);
+    document.addEventListener('scroll', onScroll, true);
     wake();
     reschedule();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(scrollTimer);
+      scrollTimer = undefined;
       controller?.abort();
       stopApprovalFocus();
       unsubscribe();
@@ -324,7 +370,7 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
       window.removeEventListener('focus', wake);
       window.removeEventListener('blur', wake);
       document.removeEventListener('visibilitychange', wake);
-      document.removeEventListener('scroll', publish, true);
+      document.removeEventListener('scroll', onScroll, true);
     };
   }, 'DSH 会话浮窗导航');
 }

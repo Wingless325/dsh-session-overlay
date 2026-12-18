@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.1.21 (2026-12-18)
+
+### 修复：长轮询失败后不再重试；兼容 DSH 0.3.0-rc.4
+
+- 修复 0.1.20 引入的回归：一次桌面同步长轮询返回非 2xx、网络异常或 25 秒超时后，`lastSent` 仍等于当前会话签名，1.2 秒调度里的普通 `sync()` 会直接返回，浮窗停在「主界面正在重连」。现在失败会记下 `retrying`，下一拍调度强制发起新的长轮询；成功一次即清除。
+- 修复 `uiWorkspace.openSession()` 抛异常时跳转目标留在 pending 却不重试的问题：同样标记重试，下一拍重新取回目标。
+- 兼容声明加入 `0.3.0-rc.4`：核对 0.3.0-rc.4 宿主 `webServer.getOrigin()` / 路由 `auth: 'required'` / `uiWorkspace.openSession()` / 会话列表行（`retainedBy`）契约未变，升级指南无影响本插件的破坏性条目。
+- 清理：宿主插件 `inject` 移除已不再使用的 `connection`（0.3 起桌面鉴权不走 `ctx.connection`）。
+- 性能：滚动防抖与长轮询稳定化——`publish` 合并为单个微任务，`scroll` 事件节流为每 200ms 测量一次可见回复；长轮询在飞时，同一会话仅 `viewedReplies` 变化不再 abort 请求，等当前响应后由链式 `sync` 续发；只有强制唤醒（focus/blur/visibilitychange/授权状态变化）或切换会话才立即打断。长轮询挂起期间 1.2s 定时器跳过重复的 `activeSession()` 计算。新增 `scripts/sync-smoke.mjs` 行为冒烟测试（stub DOM/fetch 验证滚动不打断长轮询、响应后续发、切会话立即 abort、dispose 停止循环），已接入 `npm test`。
+
 ## 0.1.20 (2026-12-17)
 
 ### 修复：主窗口隐藏时浮窗掉线、进度刷新超时；兼容 DSH 0.3.0-rc.3

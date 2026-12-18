@@ -75,7 +75,15 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 After installing, **quit DSH completely and start it again**. The plugin mounts through `cordis.patch.yml`; both the package name and the bundle entry id are `dsh-session-overlay`.
 
-Version 0.1.20 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.3`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+Version 0.1.21 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.4`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+
+## 0.1.21 changes
+
+- Fixes a 0.1.20 regression: when a desktop-sync long poll ends with a non-2xx status, a network error or the 25s timeout, `lastSent` still matched the current selection and the idle 1.2s tick's non-forced `sync()` returned early, leaving the overlay stuck on "reconnecting to main window". A failed attempt now sets `retrying`, so the next tick forces a fresh long poll; a success clears it.
+- Fixes a throwing `uiWorkspace.openSession()` leaving the navigation target pending without a retry (now marks the same retry flag).
+- Declares DSH `0.3.0-rc.4` compatibility (`dshReleases` adds `0.3.0-rc.4: compatible`). Checked against the running rc.4 host: `webServer.getOrigin()`, route `auth: 'required'`, `uiWorkspace.openSession()` and the session-list `retainedBy` field are unchanged.
+- Removes the now-unused `connection` from the host plugin's `inject` list.
+- Performance: scrolling a conversation no longer re-measures visible replies for every `scroll` event or aborts the in-flight long poll. `publish` is coalesced into one microtask and scroll measurement is throttled to once per 200ms; a same-session `viewedReplies` change waits for the current response and is sent by the chained sync, while only a forced wake (focus/visibility/status change) or a session switch aborts the poll immediately. The 1.2s timer no longer re-computes the selection while a long poll is pending.
 
 ## 0.1.20 changes
 
@@ -115,7 +123,7 @@ The threat is a **web page in your browser** (malicious ad, injected content) ca
 
 | DSH version | Use | Why |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.20** | route `auth` + the signature gate; no `connection` hooks; 0.3.0-rc.1~rc.3 declared |
+| `>= 0.3.0-rc.1` | **0.1.21** | route `auth` + the signature gate; no `connection` hooks; 0.3.0-rc.1~rc.4 declared |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15 | older hosts still use `requestRejection` |
 
 ## Build & checks

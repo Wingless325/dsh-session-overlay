@@ -18,7 +18,7 @@ import type { HostContext } from './plugin/context.ts';
 import type { CardModels } from './routes/card-model.ts';
 
 export const name = 'card-overlay';
-export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'agents', 'agentDefaultModel', 'connection'];
+export const inject = ['sessionController', 'webServer', 'workspaceRegistry', 'agents', 'agentDefaultModel'];
 
 export function apply(ctx: HostContext): void {
   if (!isWindowsDesktopHost()) return;
