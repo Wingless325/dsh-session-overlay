@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { HelperProcess } from '../src/host/helper/child.ts';
 import { installElectronCache } from '../src/host/helper/electron-cache.ts';
 import { createFileLogger, tailForTrim } from '../src/host/log-file.ts';
 import { handleCardModelRoutes } from '../src/host/routes/card-model.ts';
 
-const root = 'D:/dsh-build/projects/dsh-session-overlay/';
+// Resolve from this checkout so a cloned release repo tests its own sources.
+const root = fileURLToPath(new URL('../', import.meta.url));
 const read = (relative) => readFileSync(root + relative, 'utf8');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

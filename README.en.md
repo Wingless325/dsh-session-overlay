@@ -75,7 +75,16 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 After installing, **quit DSH completely and start it again**. The plugin mounts through `cordis.patch.yml`; both the package name and the bundle entry id are `dsh-session-overlay`.
 
-Version 0.1.22 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.5`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+Version 0.1.23 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.5`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+
+## 0.1.23 changes
+
+- Progress snapshots now carry every pending `waitingQuestionCallIds` entry when several `ask_user_question` calls wait at once; notifications and their dedupe keys are per question, so answering one no longer marks the rest as handled.
+- Muted sessions no longer swallow reminders: an unsent notification is not recorded as notified, and it is delivered on the next poll after unmuting. Followed tasks that briefly drop out of the agents list get a 15-second grace period, and a reconnecting run cannot match a new run through an old `startedAt`.
+- Subagent labels live in durable card state so the 500-event window cannot drop them; child history is no longer cached to the first page forever; an ended task evicted from the 60-entry memory list still expands through its retained label.
+- Desktop viewed-reply tracking only remembers outcomes with a resolved `nativeReplyKey`; unresolved ones retry at most 3 times with exponential backoff, fixing unread markers that could never clear.
+- `loadHistory` refreshes the session's `updatedAt`, `readResult` can page up to 200 times, and `snapshot('')` uses the same global-revision semantics as `waitForRevision`.
+- Adds `scripts/feed-smoke.mjs`, extends the notification smoke test, and makes regression test source paths resolve from the checkout. `npm run check` is green.
 
 ## 0.1.22 changes
 
@@ -131,7 +140,7 @@ The threat is a **web page in your browser** (malicious ad, injected content) ca
 
 | DSH version | Use | Why |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.22** | route `auth` + the signature gate; no `connection` hooks; 0.3.0-rc.1~rc.5 declared |
+| `>= 0.3.0-rc.1` | **0.1.23** | route `auth` + the signature gate; no `connection` hooks; 0.3.0-rc.1~rc.5 declared |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15 | older hosts still use `requestRejection` |
 
 ## Build & checks

@@ -56,3 +56,37 @@ try {
 } finally {
   notifications.dispose();
 }
+
+// 追加回归：多问同时通知 + 静音期间不丢提醒。
+{
+  const gate = { muted: new Set(['muted-session']) };
+  const out = [];
+  let currentTasks = [];
+  let pollCount = 0;
+  const extra = createFollowNotifications({
+    settings: () => ({ notificationMode: 'important', privacy: true }),
+    readProgress: async () => ({ revision: ++pollCount, tasks: currentTasks, recent: [] }),
+    notify: (toast, target) => out.push({ toast, target }),
+    isMuted: (id) => gate.muted.has(id),
+  });
+  try {
+    extra.refreshSettings();
+    currentTasks = [{
+      sessionId: 'questions-session', runId: 7, phase: 'waiting', startedAt: now, lastUser: 'x',
+      waitingQuestions: 2, waitingQuestionCallIds: ['q-one', 'q-two'],
+    }];
+    await waitFor(() => out.length >= 2);
+    assert.equal(out.length, 2, '同一任务的多个未答问题都要分别提醒');
+    assert.ok(out.every((item) => item.target.question === true && item.target.sessionId === 'questions-session'));
+    const beforeMute = pollCount;
+    currentTasks = [approval({ sessionId: 'muted-session', runId: 8, phase: 'working', startedAt: now }, 'muted-approval')];
+    await waitFor(() => pollCount >= beforeMute + 2);
+    assert.equal(out.length, 2, '静音会话不能通知');
+    gate.muted.delete('muted-session');
+    await waitFor(() => out.length === 3);
+    assert.deepEqual(out[2], { toast: { title: '待授权', body: '' }, target: { sessionId: 'muted-session', approvalId: 'muted-approval' } });
+    console.log('PASS multiple waiting questions notify separately and muted approvals notify after unmute');
+  } finally {
+    extra.dispose();
+  }
+}

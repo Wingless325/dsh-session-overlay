@@ -1,14 +1,19 @@
 'use strict';
 
-function questionKey(task) {
-  return task.waitingQuestions > 0 ? (task.waitingQuestionCallId || (task.runId ?? task.startedAt ?? 'waiting')) : undefined;
+function questionKeys(task) {
+  if (!(task?.waitingQuestions > 0)) return [];
+  if (Array.isArray(task.waitingQuestionCallIds)) {
+    const ids = task.waitingQuestionCallIds.filter((id) => typeof id === 'string' && id.length > 0);
+    if (ids.length) return [...new Set(ids)];
+  }
+  return [String(task.waitingQuestionCallId || (task.runId ?? task.startedAt ?? 'waiting'))];
 }
 
 function matchesRun(run, task) {
   if (task.sessionId !== run.sessionId) return false;
-  if (run.runId === undefined) return true;
-  if (task.runId !== undefined) return task.runId === run.runId;
-  return Boolean(run.startedAt && run.startedAt === task.startedAt);
+  if (run.runId !== undefined && task.runId !== undefined) return task.runId === run.runId;
+  if (run.startedAt && task.startedAt) return task.startedAt === run.startedAt;
+  return run.runId === undefined;
 }
 
 function createFollowNotifications({ readProgress, settings, notify, isMuted = () => false }) {
@@ -40,7 +45,6 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
           runId: Number.isSafeInteger(task.runId) ? task.runId : undefined,
           startedAt: Number.isFinite(task.startedAt) ? task.startedAt : 0,
           followedAt: Date.now(),
-          question: questionKey(task),
         }
       : undefined;
     if (mode !== 'important') restart();
@@ -57,24 +61,27 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
   function report(kind, task, approvalId) {
     const current = settings();
     if (selectedMode(current) === 'off' || isMuted(task.sessionId) ||
-      ((kind === 'done' || kind === 'error') && task.finishedAt && isMuted(task.sessionId, task.finishedAt))) return;
+      ((kind === 'done' || kind === 'error') && task.finishedAt && isMuted(task.sessionId, task.finishedAt))) return false;
     const titles = mode === 'important'
       ? { approval: '待授权', question: '待回答', error: '任务运行失败' }
       : { approval: '关注任务需要授权', done: '关注任务已完成', error: '关注任务运行失败', question: '关注任务需要你回答' };
     const title = titles[kind];
-    if (!title) return;
+    if (!title) return false;
     const name = String(task.lastUser || '').replace(/\s+/g, ' ').trim().slice(0, 90);
     notify({ title, body: current.privacy ? '' : name || '打开 DeepSeek Harness 查看。' },
       { sessionId: task.sessionId, ...(kind === 'question' ? { question: true } :
         kind === 'approval' ? { approvalId } : { outcomeId: task.outcomeId, phase: kind }) });
+    return true;
   }
 
   function reportOnce(kind, task, id) {
     const key = JSON.stringify([kind, task.sessionId, id]);
     if (notified.has(key)) return;
+    // Only remember a successful notification. A muted session must still be
+    // able to notify once mute ends.
+    if (!report(kind, task, kind === 'approval' ? id : undefined)) return;
     notified.add(key);
     if (notified.size > 1000) notified.delete(notified.values().next().value);
-    report(kind, task, kind === 'approval' ? id : undefined);
   }
 
   function reportApprovals(task) {
@@ -86,8 +93,7 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
   function reportImportant(snapshot, results) {
     for (const task of snapshot.tasks) {
       reportApprovals(task);
-      const question = questionKey(task);
-      if (question !== undefined) reportOnce('question', task, question);
+      for (const question of questionKeys(task)) reportOnce('question', task, question);
     }
     for (const result of results) {
       if (result.phase === 'error' && result.outcomeId && result.finishedAt >= enabledAt) {
@@ -123,20 +129,28 @@ function createFollowNotifications({ readProgress, settings, notify, isMuted = (
     const active = snapshot.tasks.find((task) => matchesRun(run, task));
     if (result) run.result = result;
     if (!active) {
-      followed = undefined;
       const terminal = run.result;
       if (terminal && terminal.finishedAt >= Math.max(run.followedAt, enabledAt) &&
         (terminal.phase === 'done' || terminal.phase === 'error')) {
         reportOnce(terminal.phase, terminal, terminal.outcomeId ?? terminal.finishedAt);
+        followed = undefined;
+        return;
       }
+      // Between turns the task list can omit the run briefly while its terminal
+      // record is still propagating. Keep the target through a short grace window.
+      if (run.runId === undefined) {
+        followed = undefined;
+        return;
+      }
+      run.missingSince ??= Date.now();
+      if (Date.now() - run.missingSince > 15_000) followed = undefined;
       return;
     }
+    run.missingSince = undefined;
     run.runId ??= active.runId;
     run.startedAt ||= active.startedAt || 0;
     reportApprovals(active);
-    const question = questionKey(active);
-    if (question !== undefined && question !== run.question) reportOnce('question', active, question);
-    run.question = question;
+    for (const question of questionKeys(active)) reportOnce('question', active, question);
   }
 
   return {

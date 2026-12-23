@@ -77,7 +77,16 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.22 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1`**。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+0.1.23 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1`**。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+
+## 0.1.23 变更
+
+- 多问题并发等待时进度快照携带全部 `waitingQuestionCallIds`，通知按问题逐个提醒/去重，回答一个不会让其他问题被当作已处理。
+- 静音期间不写入提醒去重表，解除静音后下一轮补发；关注的任务短暂不在 agents 列表时有 15 秒宽限，不再反复提醒；任务重连不会拿旧 startedAt 误匹配新 run。
+- 子代理 label 持久化，不受事件窗口裁剪影响；子任务历史不再只缓存首页，已结束任务即使被 60 条上限移出列表也能展开。
+- 桌面已读只对解析出 `nativeReplyKey` 的回复去重，解析不到的最多重试 3 次（指数退避），修复未读永远清不掉。
+- `loadHistory` 更新 `updatedAt`；`readResult` 翻页上限提高到 200；`snapshot('')` 与 `waitForRevision` 的全局 revision 语义一致。
+- 新增 `scripts/feed-smoke.mjs`，扩充通知与回归测试；`npm run check` 全绿。
 
 ## 0.1.22 变更
 
@@ -145,7 +154,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.22** | 只走路由 `auth` + 自身签名门，无 0.2 回落；已声明兼容 0.3.0-rc.1~rc.5 |
+| `>= 0.3.0-rc.1` | **0.1.23** | 只走路由 `auth` + 自身签名门，无 0.2 回落；已声明兼容 0.3.0-rc.1~rc.5 |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检
