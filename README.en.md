@@ -75,7 +75,15 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 After installing, **quit DSH completely and start it again**. The plugin mounts through `cordis.patch.yml`; both the package name and the bundle entry id are `dsh-session-overlay`.
 
-Version 0.1.21 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.4`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+Version 0.1.22 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.5`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+
+## 0.1.22 changes
+
+- Declares DSH `0.3.0-rc.5` compatibility (`dshReleases` adds rc.5) after checking that the route, workspace and session-list contracts this plugin uses are unchanged.
+- Fixes model catalog loading: it now uses `modelController.catalog()` (falling back to `sessionController.modelCatalog()` on older hosts), and the route reads the injected `models.catalog()`.
+- Revives the helper after the crash-loop circuit breaker: `onCircuitOpen` lets the plugin drop the dead reference, cool down for 30 seconds and start a fresh helper on the next authenticated heartbeat.
+- Fixes repeated `.incomplete-*` Electron cache debris, the log truncation/dispose race, absolute PowerShell invocation, saving clamped bounds after a display change, edge-resize stealing clicks from the open task list, collapsing process rows being counted as viewed replies, non-2xx and partial responses in shortcut settings polling, and widens the approval metadata type.
+- Adds `scripts/regression-smoke.mjs` (catalog routing, circuit-open callback, cache replacement, log trimming and source guards).
 
 ## 0.1.21 changes
 
@@ -112,7 +120,7 @@ The threat is a **web page in your browser** (malicious ad, injected content) ca
 1. **Host admission (DSH 0.3)**: both routes register with `auth: 'required'`, so the host settles session admission before any handler runs.
 2. **Desktop signature gate**: loopback peer, `Host` exactly equal to the host from `webServer.getOrigin()`, exact URL, `Origin` missing or `dsh-app://app`, `sec-fetch-site` not `cross-site`, plus `X-DSH-Session-Card: desktop-v1`.
 3. **Fail closed**: a signature mismatch answers 404 and never writes headers twice (`headersSent` / `writableEnded` are checked first).
-4. **0.2 fallback**: hosts without `getOrigin` derive the expected host from `webServer.port`; when neither is available the request is rejected.
+4. **Minimum host version**: since 0.1.18 only hosts that provide `webServer.getOrigin()` (DSH `>= 0.3.0-rc.1`) are accepted; if `getOrigin` is missing the request is rejected, with no 0.2 `webServer.port` fallback.
 
 ### What this does not protect against
 
@@ -123,7 +131,7 @@ The threat is a **web page in your browser** (malicious ad, injected content) ca
 
 | DSH version | Use | Why |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.21** | route `auth` + the signature gate; no `connection` hooks; 0.3.0-rc.1~rc.4 declared |
+| `>= 0.3.0-rc.1` | **0.1.22** | route `auth` + the signature gate; no `connection` hooks; 0.3.0-rc.1~rc.5 declared |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15 | older hosts still use `requestRejection` |
 
 ## Build & checks

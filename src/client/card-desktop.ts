@@ -148,7 +148,7 @@ function apply(ctx: ClientContext, sessionStatus: SessionStatusService): void {
         const completed = new Set(Array.from(scroller.querySelectorAll<HTMLElement>('[data-chat-flow-kind="turn-tail"][data-chat-turn]'),
           (row) => row.dataset.chatTurn));
         const replies = scroller.querySelectorAll<HTMLElement>(
-          '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]):not([data-turn-process-hidden]):not([hidden]):not([hidden] *)',
+          '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"]):not([data-turn-process-hidden]):not([hidden]):not([hidden] *):not([data-chat-motion="collapse"]):not([data-chat-motion="collapse"] *)',
         );
         for (const row of replies) {
           const key = row.dataset.chatNodeKey;

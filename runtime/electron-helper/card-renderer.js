@@ -2715,6 +2715,9 @@ const RESIZE_CURSORS = {
   se: 'nwse-resize',
 };
 function edgeAtViewport(x, y) {
+  // The open task list fills the compact window down to its bottom edge; edge
+  // resizing there would steal clicks and fight the main process's fixed height.
+  if (listOpen) return '';
   const width = window.innerWidth;
   const height = window.innerHeight;
   let edge = '';
@@ -2771,7 +2774,7 @@ function dragZone(target) {
 document.addEventListener(
   'pointerdown',
   (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || listOpen) return;
     let edge = edgeAtViewport(event.clientX, event.clientY);
     // 标题栏/进度卡优先当作拖动区：只有贴左/右边 4px 才让位给缩放，
     // 上边缘（n/ne/nw）在标题栏内一律不缩放，否则用户想拖窗口会变成改大小。

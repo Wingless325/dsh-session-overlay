@@ -77,7 +77,15 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.21 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.4`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1`**。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+0.1.22 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1`**。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+
+## 0.1.22 变更
+
+- 兼容 DSH `0.3.0-rc.5`（`dshReleases` 增加 rc.5），并核对本插件依赖的路由/工作区/会话列表契约未变。
+- 修复模型列表读取：改用 `modelController.catalog()`（旧宿主回退 `sessionController.modelCatalog()`），路由改走注入的 `models.catalog()`。
+- Helper 连续崩溃熔断后不再永久失联：`onCircuitOpen` 通知插件，清空旧引用并冷却 30 秒，下个认证心跳重建 Helper。
+- 修复 Electron 不完整缓存反复累积 `.incomplete-*`、日志截断与 dispose 的竞态、绝对路径调用 PowerShell、显示器变化后保存钳制位置、任务列表展开时边缘缩放抢点击、折叠动画里的过程行被当成已读、快捷设置非 2xx 与字段缺失的处理；补齐审批类型字段。
+- 新增 `scripts/regression-smoke.mjs` 回归测试（模型目录、熔断回调、缓存替换、日志截断与源码守卫）。
 
 ## 0.1.21 变更
 
@@ -137,7 +145,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.21** | 只走路由 `auth` + 自身签名门，无 0.2 回落；已声明兼容 0.3.0-rc.1~rc.4 |
+| `>= 0.3.0-rc.1` | **0.1.22** | 只走路由 `auth` + 自身签名门，无 0.2 回落；已声明兼容 0.3.0-rc.1~rc.5 |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检

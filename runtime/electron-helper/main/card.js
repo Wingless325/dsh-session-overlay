@@ -3,6 +3,7 @@
 const { app, BrowserWindow, screen } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { clearNativeWindowBorder } = require('./window-border.js');
 
 const DEFAULT_WIDTH = 880;
 const DEFAULT_HEIGHT = 460;
@@ -175,6 +176,9 @@ function createCardWindows(onVisibilityStatus) {
 
   function onDisplayChange() {
     keepInWorkArea();
+    // A work-area change can clamp the window without a user resize. Persist the
+    // repaired position so the next start does not jump back to the stale layout.
+    saveBounds();
     updateVisibility();
   }
 
@@ -329,6 +333,7 @@ function createCardWindows(onVisibilityStatus) {
         spellcheck: false,
       },
     });
+    clearNativeWindowBorder(win);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.once('ready-to-show', () => {

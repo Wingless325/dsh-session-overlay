@@ -1,5 +1,20 @@
 # 更新记录
 
+## 0.1.22 (2026-12-23)
+
+### 适配 DSH 0.3.0-rc.5，并修复审计发现的一批可靠性问题
+
+- 兼容声明加入 DSH `0.3.0-rc.5`（`dsh.compatibility.dshReleases` 现为 rc.1~rc.5）；对照实际运行时核对，本插件依赖的 `webServer.getOrigin()`、路由 `auth: 'required'`、`uiWorkspace.openSession()` 与会话列表字段未变。
+- **修复模型列表为空/读不到**：rc.5 的模型目录由 `modelController.catalog()` 提供，旧代码却调用 `sessionController.modelCatalog()`。路由改由注入的 `models.catalog()` 读取；`card-plugin.ts` 优先使用 `ctx.get('modelController')`，旧宿主仍回退到原方法。
+- **Helper 熔断后可恢复**：`HelperProcess` 新增 `onCircuitOpen` 回调；连续崩溃触发熔断时通知插件，插件释放引用、冷却 30 秒，下一个认证心跳重新拉起 Helper，避免熔断后浮窗永久失联。
+- 修复 Electron 缓存修复流程每次重试都遗留一个 `.incomplete-*` 目录：替换不完整缓存时直接删除旧目标，出错清理仍由 staging 的 finally 负责。
+- 修复日志异步截断的竞态：`stat` 之后同步读取并覆写，避免 `dispose()` 的同步补写落在旧快照之后却被覆盖；大小上限仍生效。
+- 去除 Windows 边框时用绝对路径调用系统 PowerShell（`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`），不依赖 PATH。
+- 显示器工作区变化导致窗口被钳制后保存新位置，下次启动不再跳回旧尺寸/旧位置。
+- 任务列表展开时禁用边缘缩放/拖动，避免缩放手势和列表点击互抢。
+- 聊天折叠动画中的助手过程行（`data-chat-motion="collapse"`）不再被当作已读回复；快捷设置轮询把非 2xx 视为失败，并容忍只返回部分字段的兼容应答。
+- 审批类型补齐宿主可能附带的元数据字段；新增 `scripts/regression-smoke.mjs`（模型目录、熔断回调、缓存清理、日志截断与源码守卫），`npm run check` 全绿。
+
 ## 0.1.21 (2026-12-18)
 
 ### 修复：长轮询失败后不再重试；兼容 DSH 0.3.0-rc.4

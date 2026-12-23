@@ -23,6 +23,7 @@ async function requestSettings(update?: OverlayChange, signal?: AbortSignal): Pr
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     cache: 'no-store',
   });
+  if (!response.ok) throw new Error('settings request failed: ' + response.status);
   return (await response.json()) as SettingsPayload;
 }
 
@@ -145,9 +146,13 @@ export function registerShortcutSettings(ctx: ShortcutSettingsContext, React: Re
       const ctl = new AbortController();
       const timer = setInterval(async () => {
         try {
-          const { settings: remote } = await requestSettings(undefined, ctl.signal);
-          if (!ctl.signal.aborted) setSettings((current) => remote
-            ? current ? { ...current, displays: remote.displays, visibility: remote.visibility } : remote
+          const result = await requestSettings(undefined, ctl.signal);
+          if (ctl.signal.aborted) return;
+          const remote = result.ok ? result.settings : undefined;
+          setSettings((current) => remote
+            ? current
+              ? { ...current, displays: remote.displays ?? current.displays, visibility: remote.visibility ?? current.visibility }
+              : remote
             : current && { ...current, visibility: undefined });
         } catch {
           if (!ctl.signal.aborted) setSettings((current) => current && { ...current, visibility: undefined });

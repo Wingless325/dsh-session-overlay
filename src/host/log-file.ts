@@ -10,8 +10,8 @@
  * 单文件按大小截断、不轮转多份：超过 maxBytes 时只保留尾部 keepBytes。
  * @module dsh-session-overlay/src/host/log-file
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 /** 日志级别（与 DSH 的 `ctx.logger` 四档一致）。 */
@@ -207,9 +207,9 @@ export function createFileLogger(options: FileLoggerOptions): FileLogger {
           // 大小检查放在 flush 之后、每次 flush 至多一次 stat：这是「不每条碰盘」的关键
           const info = await stat(file);
           if (info.size > maxBytes) {
-            const content = await readFile(file);
-            // 读取期间若已 dispose，补写的日志不在快照里，用旧内容覆盖会把它抹掉
-            if (!disposed) await writeFile(file, tailForTrim(content, keepBytes));
+            // 同步截断：stat 返回后不让出事件循环，dispose()/退出钩子的同步补写就不会
+            // 插在「读旧内容」与「覆写」之间被整段抹掉。只有超过上限时才走到这里。
+            writeFileSync(file, tailForTrim(readFileSync(file), keepBytes));
           }
         } catch {
           /* 截断失败不影响后续写入（下一次 flush 会再试） */

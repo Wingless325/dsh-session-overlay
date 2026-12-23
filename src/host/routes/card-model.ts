@@ -30,6 +30,7 @@ type NativeController = {
 
 export type CardModels = {
   controller: NativeController;
+  catalog(): Promise<ModelCatalog>;
   defaultSelection(): CardModelSelection;
   liveSelection(sessionId: string): CardModelSelection | undefined;
 };
@@ -46,7 +47,7 @@ export async function handleCardModelRoutes(
   if (input.rest === 'card-models') {
     if (input.method !== 'GET') return methodNotAllowed();
     try {
-      const catalog = await controller.modelCatalog();
+      const catalog = await models.catalog();
       return okResult({
         ok: true,
         groups: catalog.groups.map((group) => ({

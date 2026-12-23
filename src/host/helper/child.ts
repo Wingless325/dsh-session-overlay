@@ -44,6 +44,8 @@ export interface HelperOptions {
   restartDelayMs?: number;
   /** bridge 协议处理器：浮窗渲染端的请求由宿主处理 */
   bridgeHandler?: BridgeHandler;
+  /** 连续崩溃触发熔断、不再自行重启时通知上层，让上层有机会在稍后重新创建 Helper。 */
+  onCircuitOpen?: () => void;
 }
 
 /** 最小日志接口（宿主传 console 或统一日志器）；与 log-file 的 LoggerLike 同形。 */
@@ -347,6 +349,11 @@ export class HelperProcess {
         `dsh-session-overlay desktop helper crashed ${this.restartFailures} consecutive times; circuit breaker tripped, ` +
           `no more restarts${this.launchIdentity} · 建议：${crashLoopAdvice(process.platform)}`,
       );
+      try {
+        this.options.onCircuitOpen?.();
+      } catch (error) {
+        this.logger.warn?.('[DSH 会话浮窗] Helper 熔断回调失败：' + String(error));
+      }
       return;
     }
     const base = this.resolveRestartBaseMs();

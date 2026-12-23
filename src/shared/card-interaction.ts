@@ -4,7 +4,14 @@ export type QuestionItem = {
   detail?: string;
   options?: { label: string; description?: string }[];
   multiSelect?: boolean;
-  intent?: { kind: 'approval' | 'plan-review' };
+  intent?: {
+    kind: 'approval' | 'plan-review';
+    approve?: boolean;
+    reject?: boolean;
+    remember?: boolean;
+    subject?: string;
+    display?: string;
+  };
 };
 
 export type QuestionAnswer = { answers: { id: string; selected: string[]; custom?: string }[] };

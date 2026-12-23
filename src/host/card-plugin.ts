@@ -30,8 +30,11 @@ export function apply(ctx: HostContext): void {
     outcomePath: join(dshHomeDir(), 'dsh-session-overlay', 'unread-results.json'),
   });
   const controller = ctx.sessionController;
+  const modelController = ctx.get('modelController');
   const models: CardModels = {
     controller,
+    // DSH 0.3.0-rc.5 的模型目录在 modelController.catalog()；旧宿主的 sessionController 才有 modelCatalog()。
+    catalog: () => typeof modelController?.catalog === 'function' ? modelController.catalog() : controller.modelCatalog(),
     defaultSelection: () => ctx.agentDefaultModel.currentSelection(),
     liveSelection: (id) => ctx.agents.get(id)?.model.current(),
   };
@@ -60,11 +63,19 @@ export function apply(ctx: HostContext): void {
     const start = async () => {
       const electronPath = resolveElectronPath() ?? (await ensureElectronDownload({ logger: log }));
       if (disposed || !electronPath) return;
-      const nextHelper = new HelperProcess(
+      let nextHelper: HelperProcess | undefined;
+      nextHelper = new HelperProcess(
         {
           electronPath,
           helperPath: defaultHelperMain,
           env: { DSH_CARD_DESKTOP_PID: String(process.ppid) },
+          // 熔断后旧的 HelperProcess 永远不会自己重启；释放引用并留出冷却，下个认证心跳重新建一个。
+          onCircuitOpen: () => {
+            if (helper !== nextHelper) return;
+            helper = undefined;
+            retryAt = Date.now() + 30_000;
+            log.warn('[DSH 会话浮窗] Helper 连续崩溃已熔断，30 秒后随认证心跳重新拉起');
+          },
           bridgeHandler: async (request) => {
             const url = new URL(request.url ?? '/', 'http://localhost');
             if (url.pathname === ROUTE_SEGMENT + '/card-shortcut-sync' && request.method === 'POST') {

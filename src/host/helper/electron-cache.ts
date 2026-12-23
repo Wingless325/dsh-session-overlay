@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { lock } from 'proper-lockfile';
@@ -49,7 +48,9 @@ export async function installElectronCache(
       await extractInto(staging, controller.signal);
       controller.signal.throwIfAborted();
       if (!isNonEmptyFile(join(staging, relativeExecutable))) throw new Error('Electron archive contains no executable');
-      if (existsSync(target)) renameSync(target, target + '.incomplete-' + randomUUID());
+      // A previous failed/incomplete cache is never usable. Replace it instead of leaving an
+      // .incomplete-* directory behind on every repair attempt.
+      if (existsSync(target)) rmSync(target, { recursive: true, force: true });
       renameSync(staging, target);
       return executable;
     } finally {
