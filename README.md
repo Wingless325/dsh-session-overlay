@@ -19,9 +19,9 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH、把主窗口�
 
 ## 截图
 
-| 最小化后的进度条 | 展开面板 |
-| --- | --- |
-| ![收缩态](docs/images/card-compact.png) | ![展开态](docs/images/card-expanded.png) |
+| 最小化后的进度条（工作中） | 空闲待命态（本次重做） | 展开面板 |
+| --- | --- | --- |
+| ![收缩态](docs/images/card-compact.png) | ![空闲态](docs/images/card-idle.png) | ![展开态](docs/images/card-expanded.png) |
 
 ## 现在能做什么
 
@@ -78,7 +78,13 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
- 0.1.25 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5` 与 `0.4.0-rc.1`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1 < 0.5.0`**。构建与运行需要 Node.js `>= 24.22.3`。DSH 0.4 上状态表改为独立 Cordis 服务，浮窗会在 `apply()` 内延迟注入 `sessions / uiWorkspace / uiSession`，再通过 `inject(['uiSession:sessionStatus'])` 等状态服务激活后挂载；会话历史改用 `sessionController.events()` 读取，展开窗不再卡在“正在读取会话…”。紧凑浮窗和展开面板都已重新设计，并过滤运行时的 system-reminder 内部气泡。
+ 0.1.26 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5` 与 `0.4.0-rc.1`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1 < 0.5.0`**。构建与运行需要 Node.js `>= 24.22.3`。DSH 0.4 上状态表改为独立 Cordis 服务，浮窗会在 `apply()` 内延迟注入 `sessions / uiWorkspace / uiSession`，再通过 `inject(['uiSession:sessionStatus'])` 等状态服务激活后挂载；会话历史改用 `sessionController.events()` 读取，展开窗不再卡在“正在读取会话…”。紧凑浮窗和展开面板都已重新设计，并过滤运行时的 system-reminder 内部气泡。
+
+## 0.1.26 变更
+
+- **独立重设计空闲待命态**：没有运行任务的紧凑浮窗不再复用旧的灰色状态条。现在是深蓝星点底 + 极光圆环徽记，标题「待命中」配「空闲」徽章，下面保留动态提示（如“当前会话暂无运行任务”），右侧是玻璃质感的圆角「展开 ↗」按钮和独立关闭键。
+- 仅当连接正常、没有待处理请求/关注任务/未读计数时启用空闲态；处理中、等待回答、完成未读、连接中断仍走各自的状态样式。空闲态的呼吸光晕遵循 `prefers-reduced-motion`。
+- 同步更新截图（新增 `docs/images/card-idle.png`）与安装说明版本号。
 
 ## 0.1.25 变更
 
@@ -163,7 +169,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
 | `0.3.0-rc.1` ~ `0.3.0-rc.5` | **0.1.24** | 只走路由 `auth` + 自身签名门，无 0.2 回落 |
-| `0.4.0-rc.1` | **0.1.25** | 适配独立 `uiSession:sessionStatus` 服务与 `events()` 会话历史；重设计紧凑浮窗；移除 Electron 43 无边框窗口的系统白边 |
+| `0.4.0-rc.1` | **0.1.26** | 适配独立 `uiSession:sessionStatus` 服务与 `events()` 会话历史；重设计紧凑浮窗、空闲待命态与展开窗；移除 Electron 43 无边框窗口的系统白边 |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检

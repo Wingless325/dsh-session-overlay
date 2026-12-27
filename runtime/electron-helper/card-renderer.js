@@ -2154,6 +2154,10 @@ function renderProgress() {
   progressSubagents.textContent = agents ? '子代理 ' + agents : '';
   progressSubagents.title = agents ? agents + ' 个子代理运行中，展开查看' : '';
   progressTask.hidden = !progressTitle.textContent && !agents && Object.values(progressGroups).every(({ button }) => button.hidden);
+  const idleState = progressConnected && !disconnectedAt && !displayedPendingCount && !followedRun &&
+    (!task || (task.phase === 'idle' && !task.finishedAt)) && progressTask.hidden;
+  progressCard.dataset.idle = idleState ? 'true' : 'false';
+  document.body.dataset.idle = idleState ? 'true' : 'false';
   if (listOpen && progressListGroup === 'mutes') renderMuteManager();
   else renderProgressList(lists[progressListGroup]);
   let detail = progressConnected ? '等待新任务' : '连接 DeepSeek Harness';

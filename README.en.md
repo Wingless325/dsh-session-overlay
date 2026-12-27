@@ -17,9 +17,9 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 
 ## Screenshots
 
-| Compact progress chip | Expanded panel |
-| --- | --- |
-| ![compact](docs/images/card-compact.png) | ![expanded](docs/images/card-expanded.png) |
+| Compact progress chip | Idle / standby state (redesigned) | Expanded panel |
+| --- | --- | --- |
+| ![compact](docs/images/card-compact.png) | ![idle](docs/images/card-idle.png) | ![expanded](docs/images/card-expanded.png) |
 
 ## What it does
 

@@ -14,7 +14,12 @@
   </head>
   <body data-mode="compact">
     <section class="progress-card" id="progress-card" aria-label="任务进度" data-hit>
+      <span class="idle-orb" aria-hidden="true"><span class="idle-orb-core"></span></span>
       <div class="progress-main">
+        <div class="idle-heading" id="idle-heading">
+          <strong>待命中</strong>
+          <span class="idle-badge">空闲</span>
+        </div>
         <div class="progress-top">
           <span id="progress-dot" class="progress-dot" aria-hidden="true"></span>
           <strong id="progress-phase" role="status">正在连接</strong>

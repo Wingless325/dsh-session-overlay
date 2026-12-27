@@ -76,6 +76,17 @@ check('拖动/缩放用 pointer capture', renderer.includes('setPointerCapture')
 check('工具行前缀', renderer.includes('工具调用 ·'));
 check('思考行前缀', renderer.includes('思考 ·'));
 check('授权按钮文案', renderer.includes('去 DSH 处理') && !renderer.includes('查看请求'));
+const idleCss = readFileSync(path.join(root, 'runtime/electron-helper/card.css'), 'utf8');
+const idleHtml = readFileSync(path.join(root, 'runtime/electron-helper/card.html'), 'utf8');
+check(
+  '空闲待命态有独立视觉',
+  renderer.includes("progressCard.dataset.idle = idleState ? 'true' : 'false'") &&
+    renderer.includes('document.body.dataset.idle = idleState') &&
+    idleCss.includes("body[data-mode='compact'][data-idle='true']") &&
+    idleCss.includes(".progress-card[data-idle='true'] .idle-orb") &&
+    idleHtml.includes('idle-orb') &&
+    idleHtml.includes('idle-heading'),
+);
 
 const clientDesktop = readFileSync(path.join(root, 'src/client/card-desktop.ts'), 'utf8');
 check(
