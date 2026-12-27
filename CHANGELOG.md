@@ -1,5 +1,25 @@
 # 更新记录
 
+## 0.1.25 (2026-12-28)
+
+### 适配 DSH 0.4.0-rc.1 运行态，重设计紧凑浮窗与展开窗
+
+- **修复展开窗卡在“正在读取会话…”**：DSH 0.4 的 `SessionController` 移除了 `page()`，改用 `events()`（返回 `{ cursor, records: [{ type: 'event', event }], hasMore }`）。新增 `readSessionPage()` 统一封装：优先调用 `events()`，旧宿主回退 `page()`；修复历史消息、子代理、回合结果与桌面回复读取。
+- **修复 DSH 0.4 冷启动不激活**：去掉客户端模块级 `inject`（`dsh.client.inject` 声明保留用于旧版加载顺序），改为 `apply()` 内部延迟 `ctx.inject(['sessions', 'uiWorkspace', 'uiSession'])`；避免 0.4 冷启动时 entry 永远停在 `loading`，同时兼容 DSH 0.3 的注入模型。
+- **修复 DSH 0.4 状态表注入**：`uiSession:sessionStatus` 是独立 Cordis 服务，未在本 fiber 的 inject 列表里读取会抛 `cannot get property "uiSession:sessionStatus" without inject`。现在先尝试读取旧字段 `ready.uiSession.sessionStatus`（0.3 直接使用；0.4 的命名空间代理会抛错，用 try/catch 兜住），没有则等待 `ready.inject(['uiSession:sessionStatus'])` 的子作用域，再在子作用域里取状态表；紧凑卡片与展开窗恢复同步。桌面桥检测只要求 `window.dshDesktop` 存在，不再依赖部分 0.4 构建缺失的 `protocolVersion` 字段。
+- **重新设计紧凑浮窗**：深蓝极光渐变底、按阶段变化的状态色与发光圆点、带分隔线的任务区、圆角「展开」按钮、胶囊式未读/失败计数，信息层级更清楚。
+- **重新设计展开面板**：深蓝星图极光背景与点阵纹理、玻璃圆角会话标签、圆形新建与胶囊工具按钮、右对齐用户气泡、Markdown 标题/代码/表格样式、折叠过程卡、玻璃输入区与渐变发送按钮；展开窗默认尺寸约 880×460、可拖动可缩放，宽度低于 760px 自动适配。只显示真实用户消息，过滤运行时注入的 `<system-reminder>` 内部提示气泡。
+- `npm run check` 全量通过（55 项回归 + 桌面/同步/通知/附件/桥接测试）；真实 DSH 0.4.0-rc.1 运行态下确认同步连接、helper 启动、紧凑浮窗、展开后历史读取与新版展开面板渲染。
+
+## 0.1.24 (2026-12-27)
+
+### 适配 DSH 0.4.0-rc.1，修复浮窗白边
+
+- 兼容声明加入 **DSH `0.4.0-rc.1`**；`engines.dsh` 与相关 peer 依赖范围扩展到 `<0.5.0-0`。对照 0.4.0-rc.1 实际运行时核对：`webServer.getOrigin()`、路由 `auth: 'required'`、`uiWorkspace.openSession()`、`sessions.list`、`uiSession:sessionStatus` 服务与 `pendingInteractions` 契约均保持兼容。
+- **修复 DSH 0.4 状态服务未就绪时浮窗不启动**：旧代码用 `ctx.get('uiSession.sessionStatus', false)` 作为「是否已就绪」的判断；Cordis 4.3 的 `strict=false` 会返回尚未激活的 provider，导致插件跳过 `inject()` 并永久绑定到未就绪的状态表。现在 DSH 0.3 仍直接读取 `ctx.uiSession.sessionStatus`，0.4 则统一等待 `ctx.inject(['uiSession:sessionStatus'])` 激活后再挂载导航/同步。
+- **修复 Electron 43 无边框窗口的白边**：给浮窗显式设置 `thickFrame: false` 与 `roundedCorners: false`，去掉 Windows 11 加在可缩放无边框窗口上的系统白边；自定义拖拽/缩放不变。`clearNativeWindowBorder()` 改到 `ready-to-show` 时再执行，避免窗口初始化期间 DWM 属性被重置。
+- 更新源码守卫与桌面冒烟测试：断言不使用非严格 `get(..., false)` 探测状态服务、浮窗禁用原生 thick frame 与圆角。
+
 ## 0.1.23 (2026-12-24)
 
 ### 修复待处理问题、子任务历史与未读状态的并发边界

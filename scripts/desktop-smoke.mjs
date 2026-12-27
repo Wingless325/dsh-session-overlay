@@ -115,28 +115,47 @@ async function checkStatusInjection() {
     let installed = 0;
     let injectStatus;
     const legacy = {
+      sessions: {},
+      uiWorkspace: {},
       uiSession: { sessionStatus: status },
       get: () => undefined,
       effect() { installed++; },
-      inject(names) { assert.deepEqual(names, ['slots', 'shortcuts']); },
     };
-    plugin.apply(legacy);
-    assert.equal(installed, 1);
-    let ready;
-    const current = {
-      uiSession: {},
-      get: () => ready,
-      effect() { installed++; },
+    const legacyRoot = {
       inject(names, setup) {
-        if (names[0] === 'uiSession.sessionStatus') injectStatus = setup;
+        if (names[0] === 'slots') assert.deepEqual(names, ['slots', 'shortcuts']);
+        else { assert.deepEqual(names, ['sessions', 'uiWorkspace', 'uiSession']); setup(legacy); }
       },
     };
-    plugin.apply(current);
+    plugin.apply(legacyRoot);
     assert.equal(installed, 1);
-    ready = status;
+    let currentReady = false;
+    let injectCore;
+    const current = {
+      sessions: {},
+      uiWorkspace: {},
+      uiSession: {},
+      get(name) { return currentReady && name === 'uiSession:sessionStatus' ? status : undefined; },
+      effect() { installed++; },
+      inject(names, setup) {
+        if (names[0] === 'uiSession:sessionStatus') injectStatus = setup;
+      },
+    };
+    const currentRoot = {
+      inject(names, setup) {
+        if (names[0] === 'slots') assert.deepEqual(names, ['slots', 'shortcuts']);
+        else { assert.deepEqual(names, ['sessions', 'uiWorkspace', 'uiSession']); injectCore = setup; }
+      },
+    };
+    plugin.apply(currentRoot);
+    assert.equal(installed, 1);
+    assert.equal(typeof injectCore, 'function', 'current DSH waits for the core UI services in a child scope');
+    injectCore(current);
+    assert.equal(typeof injectStatus, 'function', 'current DSH waits for the uiSession:sessionStatus inject');
+    currentReady = true;
     injectStatus(current);
     assert.equal(installed, 2);
-    console.log('PASS current DSH waits for the explicit status dependency and rc.x uses its existing status table');
+    console.log('PASS current DSH waits for the uiSession:sessionStatus inject and legacy rc.x uses its existing status table');
   } finally {
     delete globalThis.window;
     delete globalThis.location;

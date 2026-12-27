@@ -33,8 +33,9 @@ DSH（DeepSeek Harness）的会话浮窗插件：**最小化 DSH、把主窗口�
 - **静音会话**：卡片上的「静音 30 分钟」只暂停这个会话的通知，随时可「解除静音」；「静音管理」里能看到所有静音中的会话并逐个解除。
 - **排队消息**：展开面板里的「排队消息」列出当前会话还在等待发送的内容，可以逐条移除。
 - **加载更早消息**：面板底部「加载更早消息」按游标往前翻历史记录。
-- **展开面板**（默认约 880×460，最小 620×340，可拖动、可缩放；进度条与展开各自记住自己的尺寸）：
+  - **展开面板**（重设计的深蓝星图极光界面：玻璃圆角会话标签、右对齐用户气泡、Markdown 标题/代码/表格、折叠过程卡、玻璃输入区与渐变发送按钮；默认约 880×460，最小 620×340，可拖动、可缩放；进度条与展开各自记住自己的尺寸）：
   - 过程帧：`思考 · …`、`分析/回复`、`写入`（写文件动作）、`工具调用 · 工具名 · 调用说明`、`授权请求`、`子代理`；
+  - 运行时注入的 `<system-reminder>` 内部提示不会显示成用户气泡；
   - **提问提示**：DSH 用 `ask_user_question` / `request_user_input` 提问时，浮窗会亮出一行带强调色描边的「问 · 问题内容（选项…）」，阶段切成「等待处理」，不用切回主窗口也知道在等什么；
   - 长轮询实时刷新（`/dsh-session-overlay-7340/card-state`，最长挂 15s）；
   - 浮窗显示 DSH 主界面当前会话。用任一窗口切换会话，另一边同步更新。也可在浮窗直接归档会话。小窗会固定显示当前会话里运行中的子代理数量，点击即可展开各子代理状态与工具记录。
@@ -77,7 +78,14 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
-0.1.23 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1`**。构建与运行需要 Node.js `>= 24.22.3`（与 DSH 0.3 的要求一致）。
+ 0.1.25 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5` 与 `0.4.0-rc.1`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1 < 0.5.0`**。构建与运行需要 Node.js `>= 24.22.3`。DSH 0.4 上状态表改为独立 Cordis 服务，浮窗会在 `apply()` 内延迟注入 `sessions / uiWorkspace / uiSession`，再通过 `inject(['uiSession:sessionStatus'])` 等状态服务激活后挂载；会话历史改用 `sessionController.events()` 读取，展开窗不再卡在“正在读取会话…”。紧凑浮窗和展开面板都已重新设计，并过滤运行时的 system-reminder 内部气泡。
+
+## 0.1.25 变更
+
+- **DSH 0.4.0-rc.1 兼容修复**：去掉客户端模块级 inject，改为 `apply()` 内延迟注入，修复冷启动时模块永远停在 `loading`；`ready.uiSession.sessionStatus` 用 try/catch 探测，0.4 走 `inject(['uiSession:sessionStatus'])` 子作用域取状态表；桌面桥检测不再依赖部分 0.4 构建缺失的 `protocolVersion`。
+- **历史读取改用 `events()`**：`SessionController` 移除 `page()` 后，新增 `readSessionPage()` 兼容适配（0.4 走 `events()`，旧宿主回退 `page()`），展开窗历史、子代理、回合结果恢复正常。
+- **重设计紧凑浮窗和展开面板**：深蓝极光状态条 + 星图展开窗，玻璃会话标签与工具栏、右对齐用户气泡、Markdown 标题/代码/表格、折叠过程卡、玻璃输入区和渐变按钮；过滤 `<system-reminder>` 内部气泡。
+- `npm run check` 全部通过；已用 `npm pack --dry-run` 验证 0.1.25 发布内容。
 
 ## 0.1.23 变更
 
@@ -154,7 +162,8 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 | DSH 版本 | 用哪个版本 | 说明 |
 | --- | --- | --- |
-| `>= 0.3.0-rc.1` | **0.1.23** | 只走路由 `auth` + 自身签名门，无 0.2 回落；已声明兼容 0.3.0-rc.1~rc.5 |
+| `0.3.0-rc.1` ~ `0.3.0-rc.5` | **0.1.24** | 只走路由 `auth` + 自身签名门，无 0.2 回落 |
+| `0.4.0-rc.1` | **0.1.25** | 适配独立 `uiSession:sessionStatus` 服务与 `events()` 会话历史；重设计紧凑浮窗；移除 Electron 43 无边框窗口的系统白边 |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检

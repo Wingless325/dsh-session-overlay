@@ -62,8 +62,8 @@ type ClientContext = {
     };
   };
   effect(fn: () => () => void, label: string): void;
-  get(name: 'uiSession.sessionStatus', strict?: boolean): SessionStatusService | undefined;
-  inject(needs: ['uiSession.sessionStatus'], setup: (scope: ClientContext) => void): void;
+  get(name: 'uiSession:sessionStatus' | 'uiSession.sessionStatus', strict?: boolean): SessionStatusService | undefined;
+  inject(needs: ['uiSession:sessionStatus'], setup: (scope: ClientContext) => void): void;
   inject(needs: ['slots', 'shortcuts'], setup: (scope: Parameters<typeof registerShortcutSettings>[0]) => void): void;
 };
 
@@ -379,16 +379,27 @@ window.__ModuleLoader__.load({
   id: 'dsh-session-overlay',
   factory: (require) => ({
     name: 'session-card-desktop',
-    inject: ['sessions', 'uiWorkspace', 'uiSession'],
     apply(ctx: ClientContext) {
-      if (location.protocol !== 'dsh-app:' || location.hostname !== 'app' || !window.dshDesktop?.protocolVersion)
+      // The desktop bridge exposes `dshDesktop`; `protocolVersion` is not present on
+      // every 0.4 build, so only the bridge's existence is a reliable guard.
+      if (location.protocol !== 'dsh-app:' || location.hostname !== 'app' || !window.dshDesktop)
         return;
-      // On rc.x the status table is a property of uiSession. Newer hosts provide a separate Cordis service.
-      const legacyStatus = !ctx.get('uiSession.sessionStatus', false) && ctx.uiSession.sessionStatus;
-      if (legacyStatus) apply(ctx, legacyStatus);
-      else ctx.inject(['uiSession.sessionStatus'], (scope) => {
-        const sessionStatus = scope.get('uiSession.sessionStatus');
-        if (sessionStatus) apply(scope, sessionStatus);
+      // Resolve UI services lazily in a child scope instead of declaring them on the
+      // module entry. In DSH 0.4 a fresh boot can leave a module-level injected entry
+      // in "loading" forever, while HMR's forced refresh activates it normally.
+      ctx.inject(['sessions', 'uiWorkspace', 'uiSession'], (ready) => {
+        // DSH 0.3 keeps the interaction table directly on uiSession. DSH 0.4 moved it
+        // into a separate Cordis service and its namespace proxy THROWS on reading the
+        // old `sessionStatus` field even when uiSession itself is injected. Probe the
+        // legacy field defensively, then wait for the new service in a nested scope.
+        let legacyStatus: SessionStatusService | undefined;
+        try { legacyStatus = ready.uiSession.sessionStatus; } catch { legacyStatus = undefined; }
+        if (legacyStatus) apply(ready, legacyStatus);
+        else ready.inject(['uiSession:sessionStatus'], (scope) => {
+          const sessionStatus = scope.get('uiSession:sessionStatus') as SessionStatusService | undefined
+            ?? scope.uiSession.sessionStatus;
+          if (sessionStatus) apply(scope, sessionStatus);
+        });
       });
       ctx.inject(['slots', 'shortcuts'], (scope) =>
         registerShortcutSettings(scope, require('react') as typeof import('react')),

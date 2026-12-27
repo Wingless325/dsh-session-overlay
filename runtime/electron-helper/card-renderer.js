@@ -1268,6 +1268,8 @@ function displayFrames(frames, stream, subagents) {
   for (const frame of frames) {
     // 过程 + 对话都展示：用户消息、助手回复是会话上下文，缺了会显得不完整。
     if (!frame.text && !frame.media?.length && frame.kind !== 'tools') continue;
+    // 运行时注入的 system-reminder 是内部状态，不是用户发的话，不放进对话气泡。
+    if (frame.kind === 'user' && /^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/.test(frame.text || '')) continue;
     const previous = display[display.length - 1];
     if (frame.kind === 'tool' && frame.ok !== false) {
       if (previous?.kind === 'tools' && previous.tools[0].historyBefore === frame.historyBefore) previous.tools.push(frame);

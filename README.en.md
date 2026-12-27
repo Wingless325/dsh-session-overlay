@@ -31,11 +31,12 @@ I made a bet with a friend: **if this repo reaches 20 stars within one week star
 - **Mute a session**: "Mute 30 min" on the chip pauses notifications for that session only; unmute from the chip, or open **Mute manager** to review every muted session.
 - **Queued messages**: the **Queued** dialog lists messages still waiting to be sent in the current session and lets you remove them.
 - **Load older messages**: **Load older messages** at the bottom of the transcript pages backwards through history.
-- **Expanded panel** (about 880×460 by default, minimum 620×340, draggable and resizable; the chip and the panel each remember their own size):
+- **Expanded panel** (redesigned deep-blue starfield theme: glass session tabs, right-aligned user bubbles, Markdown headings/code/tables, collapsible process cards, glass composer and gradient send button; about 880×460 by default, minimum 620×340, draggable and resizable; the chip and the panel each remember their own size):
   - Process frames: `thinking · …`, analysis/reply, writes (file-writing actions), `tool call · tool name · what it does`, approval requests, subagents;
   - **Question prompt**: when DSH asks via `ask_user_question` / `request_user_input`, an accented `question · content (options…)` row appears and the phase switches to "waiting" — you know what it is waiting for without switching back to the main window;
   - Real-time updates through long polling (`/dsh-session-overlay-7340/card-state`, up to 15s hold);
   - The overlay follows the session currently shown in the main window. Switch sessions in either window and the other follows. You can also archive a session from the overlay, and expand a subagent to see its recent tool calls and results.
+  - Runtime `<system-reminder>` blocks are internal context and are not rendered as user bubbles.
 - **Chat and attachments**: start a session, send text and attach files. Paste screenshots or drag files in from Explorer, then preview or remove them before sending. Enter sends and Shift+Enter inserts a newline.
 - **Local and private**: the overlay talks to DSH only over `127.0.0.1` with a one-shot token generated on each launch; it makes no network requests beyond DSH itself and the local loopback.
 - **Unread result reminders**: completion and failure notices survive a DSH restart. Unread completions clear when you reach the latest reply in the main window or in the expanded overlay.

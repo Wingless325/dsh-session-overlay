@@ -319,6 +319,11 @@ function createCardWindows(onVisibilityStatus) {
       backgroundColor: '#15191f',
       // 允许用户拖动边框调整大小；尺寸会按形态分别记住。
       resizable: true,
+      // Electron 43 paints a thin white native frame around a frameless resizable
+      // window on Windows 11. Our drag/resize is custom (pointer events in the
+      // renderer), so the native thick frame is not needed and can be removed.
+      thickFrame: false,
+      roundedCorners: false,
       maximizable: false,
       minimizable: false,
       fullscreenable: false,
@@ -333,11 +338,13 @@ function createCardWindows(onVisibilityStatus) {
         spellcheck: false,
       },
     });
-    clearNativeWindowBorder(win);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.once('ready-to-show', () => {
       ready = true;
+      // Apply after the native window is fully created; DWM may reset the border
+      // colour while Electron finishes setup.
+      clearNativeWindowBorder(win);
       managedBounds = win.getBounds();
       // 默认整窗穿透；指针落到 [data-hit] 区域后由渲染端接管。forward 让
       // 忽略鼠标时仍能收到移动事件，悬停检测/离开恢复才不会失灵。

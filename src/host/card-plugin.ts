@@ -11,7 +11,7 @@ import {
   dshHomeDir,
 } from './helper-process.ts';
 import { toBridgeResponse } from './plugin/desktop/bridge-response.ts';
-import { handleCardRoutes } from './routes/card.ts';
+import { handleCardRoutes, readSessionPage } from './routes/card.ts';
 import { createFileLogger } from './log-file.ts';
 import { join } from 'node:path';
 import type { HostContext } from './plugin/context.ts';
@@ -48,7 +48,7 @@ export function apply(ctx: HostContext): void {
   const desktop = createCardDesktop(ctx, log, (sessionId, keys) => {
     if (workspace.archivedSessionIds.includes(sessionId)) return;
     void cardFeed.readDesktopReplies(sessionId, keys, async ({ maxMessages = 50, ...cursor }) => {
-      const page = await controller.page({ address: { kind: 'session', sessionId }, maxMessages, ...cursor }, AbortSignal.timeout(3500));
+      const page = await readSessionPage(controller, { address: { kind: 'session', sessionId }, maxMessages, ...cursor }, AbortSignal.timeout(3500));
       return { events: page.records.map((record: { event: CardEvent }) => record.event), hasMore: page.hasMore };
     });
   });

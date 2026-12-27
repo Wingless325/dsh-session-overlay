@@ -7,6 +7,7 @@ import { HelperProcess } from '../src/host/helper/child.ts';
 import { installElectronCache } from '../src/host/helper/electron-cache.ts';
 import { createFileLogger, tailForTrim } from '../src/host/log-file.ts';
 import { handleCardModelRoutes } from '../src/host/routes/card-model.ts';
+import { readSessionPage } from '../src/host/routes/card.ts';
 
 // Resolve from this checkout so a cloned release repo tests its own sources.
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -147,4 +148,24 @@ assert.match(read('src/client/card-desktop.ts'), /\[data-chat-motion="collapse"\
 assert.match(read('runtime/electron-helper/main/card.js'), /function onDisplayChange\(\) \{[\s\S]*?keepInWorkArea\(\);[\s\S]*?saveBounds\(\);[\s\S]*?updateVisibility\(\);/);
 assert.match(read('runtime/electron-helper/card-renderer.js'), /function edgeAtViewport\(x, y\) \{\n  \/\/[^\n]+\n(?:  \/\/[^\n]+\n)*  if \(listOpen\) return '';/);
 assert.match(read('runtime/electron-helper/main/window-border.js'), /process\.env\.SystemRoot \|\| 'C:\\\\Windows'/);
+assert.match(read('runtime/electron-helper/main/card.js'), /thickFrame: false/);
+assert.match(read('runtime/electron-helper/main/card.js'), /roundedCorners: false/);
+assert.match(read('src/client/card-desktop.ts'), /ctx\.inject\(\['sessions', 'uiWorkspace', 'uiSession'\]/);
+assert.match(read('src/client/card-desktop.ts'), /try \{ legacyStatus = ready\.uiSession\.sessionStatus; \} catch \{ legacyStatus = undefined; \}/);
+assert.match(read('src/client/card-desktop.ts'), /scope\.get\('uiSession:sessionStatus'\)/);
+assert.match(read('src/client/card-desktop.ts'), /ready\.inject\(\['uiSession:sessionStatus'\]/);
+assert.doesNotMatch(read('src/client/card-desktop.ts'), /inject\(\['uiSession\.sessionStatus'\]/);
+assert.doesNotMatch(read('src/client/card-desktop.ts'), /^\s*inject: \['sessions'/m);
+// DSH 0.4 removed controller.page() in favour of events(); the adapter must support both shapes.
+{
+  const signal = new AbortController().signal;
+  const next = await readSessionPage({
+    events: async () => ({ cursor: 2, records: [{ type: 'event', event: { type: 'x', seq: 1 } }], hasMore: true }),
+  }, { address: { kind: 'session', sessionId: 's' }, maxMessages: 2 }, signal);
+  assert.deepEqual(next, { cursor: 2, records: [{ type: 'event', event: { type: 'x', seq: 1 } }], hasMore: true });
+  const legacy = await readSessionPage({
+    page: async () => ({ records: [{ event: { type: 'y' } }], hasMore: false }),
+  }, {}, signal);
+  assert.deepEqual(legacy, { records: [{ event: { type: 'y' } }], hasMore: false });
+}
 console.log('PASS source guards: shortcut polling, collapsed replies, display-change bounds, listOpen resize, powershell path');

@@ -23,17 +23,10 @@ export type SessionController = {
       projections?: { values?: { title?: string | null } };
     }[];
   }>;
-  page(
-    request: {
-      address:
-        | { kind: 'session'; sessionId: string }
-        | { kind: 'subagent'; parentSessionId: string; childSessionId: string; mode: 'unknown' };
-      maxMessages: number;
-      beforeSeq?: number;
-      throughSeq?: number;
-    },
-    signal: AbortSignal,
-  ): Promise<{ records: readonly { event: unknown }[]; hasMore?: boolean }>;
+  /** DSH 0.4 renamed `page()` to `events()`; both return the same page envelope. */
+  events?(request: SessionPageRequest, signal: AbortSignal): Promise<SessionPageResult>;
+  /** DSH <= 0.3 read API. */
+  page?(request: SessionPageRequest, signal: AbortSignal): Promise<SessionPageResult>;
   create?(request: { cwd?: string; workspaceId?: string }): Promise<{ sessionId: string }>;
   attachment?(request: { sessionId: string; attachment: ImageRef }): Promise<{ data: string }>;
   cancel?(request: { sessionId: string }): { accepted: true };
@@ -51,6 +44,31 @@ export type SessionController = {
 };
 
 type QueuedItem = { id: string; placement: string; rpcId?: string; content: readonly unknown[] };
+
+export type SessionPageRequest = {
+  address:
+    | { kind: 'session'; sessionId: string }
+    | { kind: 'subagent'; parentSessionId: string; childSessionId: string; mode: 'unknown' };
+  maxMessages: number;
+  beforeSeq?: number;
+  throughSeq?: number;
+};
+
+export type SessionPageResult = {
+  records: readonly { event: unknown }[];
+  hasMore?: boolean;
+};
+
+/** DSH 0.4 moved the history API to `sessionController.events()`; keep 0.3 working too. */
+export async function readSessionPage(
+  controller: SessionController,
+  request: SessionPageRequest,
+  signal: AbortSignal,
+): Promise<SessionPageResult> {
+  if (typeof controller.events === 'function') return controller.events(request, signal);
+  if (typeof controller.page === 'function') return controller.page(request, signal);
+  throw new Error('会话控制器不支持读取历史（需要 DSH 0.4+ 或 0.3）');
+}
 
 function userQueue(queue: readonly QueuedItem[] | null): QueuedItem[] {
   return (queue ?? []).filter((item) => item.placement === 'queued' && typeof item.id === 'string' && Boolean(item.rpcId));
@@ -73,7 +91,7 @@ function queuePreview(item: QueuedItem) {
 }
 
 async function sessionHistoryPage(controller: SessionController, sessionId: string, signal: AbortSignal, beforeSeq?: number) {
-  const { records, hasMore } = await controller.page({
+  const { records, hasMore } = await readSessionPage(controller, {
     address: { kind: 'session', sessionId },
     maxMessages: 30,
     ...(beforeSeq === undefined ? {} : { beforeSeq }),
@@ -305,7 +323,7 @@ export async function handleCardRoutes(
     if (!controller || !sessionId || !id || isArchived(sessionId)) return failResult('bad-request', '找不到这条结果');
     try {
       const result = await cardFeed.loadResult(sessionId, id, async ({ beforeSeq, throughSeq }) => {
-        const page = await controller.page({
+        const page = await readSessionPage(controller, {
           address: { kind: 'session', sessionId }, maxMessages: 50,
           ...(beforeSeq === undefined ? {} : { beforeSeq }),
           ...(throughSeq === undefined ? {} : { throughSeq }),
@@ -328,7 +346,8 @@ export async function handleCardRoutes(
     if (isArchived(parent)) return archived();
     try {
       await cardFeed.loadSubagentHistory(parent, child, async () => {
-        const result = await controller.page(
+        const result = await readSessionPage(
+          controller,
           {
             address: { kind: 'subagent', parentSessionId: parent, childSessionId: child, mode: 'unknown' },
             maxMessages: 30,

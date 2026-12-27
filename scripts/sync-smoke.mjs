@@ -58,6 +58,7 @@ const rows = { s1: { id: 's1', retainedBy: { mainView: 1 }, title: '会话A' } }
 let listListener;
 let cleanup;
 let applied = false;
+let currentReady = false;
 const ctx = {
   sessions: {
     list: {
@@ -67,10 +68,13 @@ const ctx = {
   },
   uiWorkspace: { openSession() {} },
   uiSession: {},
-  get(name) { return name === 'uiSession.sessionStatus' ? status : undefined; },
+  get(name) { return currentReady && name === 'uiSession:sessionStatus' ? status : undefined; },
   effect(fn) { cleanup = fn(); },
   inject(names, setup) {
-    if (names[0] === 'uiSession.sessionStatus') {
+    if (names[0] === 'sessions') {
+      setup(ctx);
+    } else if (names[0] === 'uiSession:sessionStatus') {
+      currentReady = true;
       setup(ctx);
       applied = true;
     }
