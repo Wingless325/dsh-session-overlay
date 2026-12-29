@@ -78,7 +78,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 装完**完全退出 DSH 再启动**。插件通过 `cordis.patch.yml` 自动挂载，包名与 entry id 均为 `dsh-session-overlay`。
 
- 0.1.26 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5` 与 `0.4.0-rc.1`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1 < 0.5.0`**。构建与运行需要 Node.js `>= 24.22.3`。DSH 0.4 上状态表改为独立 Cordis 服务，浮窗会在 `apply()` 内延迟注入 `sessions / uiWorkspace / uiSession`，再通过 `inject(['uiSession:sessionStatus'])` 等状态服务激活后挂载；会话历史改用 `sessionController.events()` 读取，展开窗不再卡在“正在读取会话…”。紧凑浮窗和展开面板都已重新设计，并过滤运行时的 system-reminder 内部气泡。
+ 0.1.27 支持 Windows 上的 DSH 桌面端，兼容声明覆盖 **DSH `0.3.0-rc.1` ~ `0.3.0-rc.5` 与 `0.4.0-rc.1` / `0.4.0-rc.2`**（以 `package.json` 的 `dsh.compatibility.dshReleases` 为准），且只支持 **DSH `>= 0.3.0-rc.1 < 0.5.0`**。构建与运行需要 Node.js `>= 24.22.3`。DSH 0.4 上状态表改为独立 Cordis 服务，浮窗会在 `apply()` 内延迟注入 `sessions / uiWorkspace / uiSession`，再通过 `inject(['uiSession:sessionStatus'])` 等状态服务激活后挂载；会话历史改用 `sessionController.events()` 读取，展开窗不再卡在“正在读取会话…”。紧凑浮窗和展开面板都已重新设计，并过滤运行时的 system-reminder 内部气泡。
 
 ## 0.1.26 变更
 
@@ -170,6 +170,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 | --- | --- | --- |
 | `0.3.0-rc.1` ~ `0.3.0-rc.5` | **0.1.24** | 只走路由 `auth` + 自身签名门，无 0.2 回落 |
 | `0.4.0-rc.1` | **0.1.26** | 适配独立 `uiSession:sessionStatus` 服务与 `events()` 会话历史；重设计紧凑浮窗、空闲待命态与展开窗；移除 Electron 43 无边框窗口的系统白边 |
+| `0.4.0-rc.2` | **0.1.27** | 补齐兼容声明；在 0.4.0-rc.2 上实测宿主加载、主窗口同步与 helper 启动正常，`npm run check` 全绿 |
 | `0.2.2-rc.5` ~ `0.2.3-alpha.3` | 0.1.15（冻结） | 旧宿主走 `requestRejection`，不再更新 |
 
 ## 构建与自检

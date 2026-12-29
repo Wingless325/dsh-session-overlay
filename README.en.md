@@ -76,7 +76,7 @@ dsh plugin --profile desktop add dsh-session-overlay
 
 After installing, **quit DSH completely and start it again**. The plugin mounts through `cordis.patch.yml`; both the package name and the bundle entry id are `dsh-session-overlay`.
 
-Version 0.1.23 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.5`** under `dsh.compatibility.dshReleases` and only supports **DSH `>= 0.3.0-rc.1`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
+Version 0.1.27 supports DSH Desktop on Windows. The package manifest declares compatibility for **DSH `0.3.0-rc.1` through `0.3.0-rc.5` and `0.4.0-rc.1` / `0.4.0-rc.2`** under `dsh.compatibility.dshReleases` and supports **DSH `>= 0.3.0-rc.1 < 0.5.0`**. Building requires Node.js `>= 24.22.3` (same as DSH 0.3).
 
 ## 0.1.23 changes
 
