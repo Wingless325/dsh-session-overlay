@@ -26,7 +26,7 @@ body {
   margin: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 43px auto minmax(0, 1fr) auto auto;
+  grid-template-rows: 43px auto minmax(0, 1fr) auto;
   background: var(--canvas);
   color: var(--text);
   border: 1px solid var(--line);
@@ -251,7 +251,7 @@ button,
   margin: 12px 0;
 }
 .bottom {
-  grid-row: 5;
+  grid-row: 4;
   background: var(--canvas);
   padding: 10px 20px 9px;
   border-top: 1px solid var(--line);
@@ -295,7 +295,7 @@ button,
   padding: 3px 6px;
   border: 0;
   border-radius: 0;
-  resize: vertical;
+  resize: none;
   background: transparent;
   color: var(--text);
   outline: none;
@@ -1181,7 +1181,28 @@ body[data-mode='compact'][data-progress-list='open'] {
 #queue-dialog::backdrop {
   background: #090c1280;
 }
-.latest-controls { grid-row: 4; display: flex; justify-content: flex-end; padding: 3px 12px; border-top: 1px solid var(--line); }
+.latest-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  align-self: center;
+  min-width: 0;
+}
+.latest-controls button {
+  padding: 3px 11px;
+  border: 1px solid rgba(130, 171, 240, 0.28);
+  border-radius: 999px;
+  background: rgba(17, 33, 58, 0.72);
+  color: #c0d9ff;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.latest-controls button:hover:not(:disabled) {
+  border-color: rgba(146, 192, 255, 0.48);
+  background: rgba(31, 56, 96, 0.9);
+}
 .latest-controls button, #queue-open, #mute-manager-open { font-size: 11px; color: var(--accent); white-space: nowrap; }
 body[data-mode='compact'] .latest-controls { display: none; }
 #queue-open:disabled { color: var(--secondary); }
@@ -1851,24 +1872,26 @@ body[data-mode='expanded'] .tool-error-details pre {
 body[data-mode='expanded'] .frame-media img { border-radius: 12px; }
 body[data-mode='expanded'] .frame-label { color: #8ea5c4; }
 
-body[data-mode='expanded'] .latest-controls {
-  padding: 5px 20px 3px;
-  border-top: 0;
-  background: transparent;
-}
 body[data-mode='expanded'] .latest-controls button {
-  padding: 5px 14px;
-  border: 1px solid rgba(130, 171, 240, 0.24);
+  padding: 3px 12px;
+  border: 1px solid rgba(130, 171, 240, 0.28);
   border-radius: 999px;
-  background: rgba(17, 33, 58, 0.88);
-  box-shadow: 0 8px 22px rgba(2, 8, 22, 0.30);
-  color: #c0d9ff;
+  background: rgba(17, 33, 58, 0.78);
+  color: #c9dfff;
   font-size: 11px;
+  line-height: 1.5;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 body[data-mode='expanded'] .latest-controls button:hover {
-  border-color: rgba(146, 192, 255, 0.46);
-  background: rgba(27, 49, 86, 0.94);
+  border-color: rgba(146, 192, 255, 0.48);
+  background: rgba(31, 56, 96, 0.94);
+}
+body[data-mode='expanded'][data-away='true'] .transcript {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 34px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 34px), transparent 100%);
+}
+body[data-mode='expanded'] .messages {
+  padding-bottom: 44px;
 }
 
 /* ── composer / footer dock ──────────────────────────────────────────────── */
@@ -2096,4 +2119,37 @@ body[data-mode='expanded'] .mute-manager-row { border-color: rgba(134, 166, 220,
   body[data-mode='expanded'] .window-actions button { padding-inline: 8px; }
   body[data-mode='expanded'] .session-tab { max-width: 170px; }
   body[data-mode='expanded'] .composer-context .target { font-size: 11px; }
+}
+
+/* 窗口缩放手柄：右下角小三角（仅展开形态显示） */
+.resize-grip {
+  display: none;
+  position: fixed;
+  right: 1px;
+  bottom: 1px;
+  z-index: 40;
+  width: 24px;
+  height: 24px;
+  cursor: nwse-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+body[data-mode='expanded'] .resize-grip { display: block; }
+.resize-grip::before {
+  content: '';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 0 9px 9px;
+  border-color: transparent transparent rgba(154, 189, 240, 0.62) transparent;
+  transition: border-color 0.15s ease, filter 0.15s ease;
+}
+.resize-grip:hover::before,
+body[data-resizing='true'] .resize-grip::before {
+  border-bottom-color: #d3e6ff;
+  filter: drop-shadow(0 0 4px rgba(127, 185, 255, 0.5));
 }

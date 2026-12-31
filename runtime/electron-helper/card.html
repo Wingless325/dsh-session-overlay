@@ -69,7 +69,6 @@
       </div>
       <div class="messages" id="messages"></div>
     </main>
-    <div id="latest-controls" class="latest-controls" data-hit hidden><button id="jump-latest" type="button">回到最新</button></div>
     <footer class="bottom" data-hit>
       <div class="approval" id="approval" hidden></div>
       <div id="session-switch-error" class="session-switch-error" hidden>
@@ -78,6 +77,7 @@
       </div>
       <div class="composer-context">
         <div class="target" id="target">请选择会话</div>
+        <div id="latest-controls" class="latest-controls" data-hit hidden><button id="jump-latest" type="button">回到最新</button></div>
         <button type="button" id="session-mute" hidden>静音 30 分钟</button>
         <button
           type="button"
@@ -104,6 +104,7 @@
         <span class="shortcut">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </footer>
+    <div id="resize-grip" class="resize-grip" aria-hidden="true" title="拖动右下角调整窗口大小" data-hit></div>
     <dialog id="mute-manager" aria-labelledby="mute-manager-title" data-hit>
       <div class="model-picker-header">
         <h2 id="mute-manager-title">静音管理</h2>

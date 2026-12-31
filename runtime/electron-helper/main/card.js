@@ -397,18 +397,43 @@ function createCardWindows(onVisibilityStatus) {
 
   let resizeEdge = '';
   let resizeStart;
+  let resizeTimer;
 
+  function stopResizeTimer() {
+    if (resizeTimer) {
+      clearInterval(resizeTimer);
+      resizeTimer = undefined;
+    }
+  }
+
+  // 由主进程按屏幕光标轮询驱动缩放：指针拖出旧窗口边界时渲染端会收不到
+  // pointermove，若依赖事件就会“向外拉突然停住”。主进程轮询不依赖窗口内事件。
   function startResize(edge, pointerX, pointerY) {
     if (!win || win.isDestroyed() || listOpen) return;
     resizeEdge = typeof edge === 'string' ? edge : '';
-    resizeStart = { x: pointerX, y: pointerY, bounds: win.getBounds() };
+    const startPoint = screen.getCursorScreenPoint();
+    resizeStart = {
+      x: Number.isFinite(startPoint?.x) ? startPoint.x : pointerX,
+      y: Number.isFinite(startPoint?.y) ? startPoint.y : pointerY,
+      bounds: win.getBounds(),
+    };
     if (!win.isResizable()) win.setResizable(true);
+    stopResizeTimer();
+    resizeTimer = setInterval(() => {
+      if (!resizeEdge || !resizeStart || !win || win.isDestroyed()) {
+        stopResizeTimer();
+        return;
+      }
+      moveResize();
+    }, 16);
   }
 
-  function moveResize(pointerX, pointerY) {
+  function moveResize() {
     if (!resizeEdge || !resizeStart || !win || win.isDestroyed()) return;
-    const dx = pointerX - resizeStart.x;
-    const dy = pointerY - resizeStart.y;
+    const point = screen.getCursorScreenPoint();
+    if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return;
+    const dx = point.x - resizeStart.x;
+    const dy = point.y - resizeStart.y;
     const base = resizeStart.bounds;
     const minWidth = expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH;
     const minHeight = expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT;
@@ -435,27 +460,30 @@ function createCardWindows(onVisibilityStatus) {
       height = minHeight;
     }
     const area = (pinnedDisplay() ?? screen.getDisplayMatching(base)).workArea;
+    const next = clampToWorkArea(
+      { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) },
+      area,
+      minWidth,
+      minHeight,
+    );
+    const current = win.getBounds();
+    if (current.x === next.x && current.y === next.y && current.width === next.width && current.height === next.height) return;
     managedBounds = undefined;
     applyingBounds = true;
     try {
-      win.setBounds(
-        clampToWorkArea(
-          { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) },
-          area,
-          minWidth,
-          minHeight,
-        ),
-      );
+      win.setBounds(next);
     } finally {
       applyingBounds = false;
     }
   }
 
   function endResize() {
+    stopResizeTimer();
     if (!resizeEdge) return;
     resizeEdge = '';
     resizeStart = undefined;
-    saveBounds();
+    // 用户亲手调整过尺寸：强制落盘并记下“上次是展开形态”。
+    saveBounds(true);
   }
 
   function startDrag(offsetX, offsetY) {
@@ -608,6 +636,9 @@ function createCardWindows(onVisibilityStatus) {
   }
 
   function destroy() {
+    stopResizeTimer();
+    resizeEdge = '';
+    resizeStart = undefined;
     screen.removeListener('display-added', onDisplayChange);
     screen.removeListener('display-metrics-changed', onDisplayChange);
     screen.removeListener('display-removed', onDisplayChange);

@@ -1705,6 +1705,7 @@ function updateLatestButton() {
   const away = Boolean(sessionId && liveTranscript && !nearLatest());
   if (!away) unseenReply = false;
   latestControls.hidden = !away;
+  document.body.dataset.away = away ? 'true' : 'false';
   const label = unseenReply ? '有新回复 · 回到最新' : '回到最新';
   if (jumpLatest.textContent !== label) jumpLatest.textContent = label;
 }
@@ -2739,6 +2740,7 @@ function updateResizeCursor(edge) {
 function stopResize() {
   if (!resizeEdge) return;
   resizeEdge = '';
+  delete document.body.dataset.resizing;
   if (typeof bridge.cardResizeEnd === 'function') bridge.cardResizeEnd();
 }
 function hitTest() {
@@ -2781,15 +2783,17 @@ document.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || listOpen) return;
-    let edge = edgeAtViewport(event.clientX, event.clientY);
+    const grip = Boolean(event.target?.closest?.('#resize-grip'));
+    let edge = grip ? 'se' : edgeAtViewport(event.clientX, event.clientY);
     // 标题栏/进度卡优先当作拖动区：只有贴左/右边 4px 才让位给缩放，
     // 上边缘（n/ne/nw）在标题栏内一律不缩放，否则用户想拖窗口会变成改大小。
-    if (dragZone(event.target) && edge) {
+    if (!grip && dragZone(event.target) && edge) {
       const nearSide = event.clientX <= 4 || event.clientX >= window.innerWidth - 5;
       if (edge.includes('n') || !nearSide) edge = '';
     }
     if (edge) {
       resizeEdge = edge;
+      document.body.dataset.resizing = 'true';
       try {
         document.documentElement.setPointerCapture(event.pointerId);
       } catch (e) {}
@@ -2849,6 +2853,9 @@ window.addEventListener(
 document.addEventListener(
   'pointerleave',
   () => {
+    // 缩放/拖动期间鼠标可能短暂越过旧窗口边界，此时不能切回点击穿透，
+    // 否则窗口向外扩大后收不到 pointerup，表现为外拉停住或松手后仍跟着走。
+    if (resizeEdge || dragActive) return;
     pointerInside = false;
     refreshInteractive();
   },
