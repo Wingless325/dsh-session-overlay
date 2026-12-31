@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-overlay",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "description": "Windows 版 DeepSeek Harness 桌面端会话浮窗，支持进度、工具调用、授权与直接发消息。",
   "keywords": [
     "dsh",
@@ -34,12 +34,13 @@
     "lib",
     "src",
     "runtime/electron-helper",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "runtime/window-memory"
   ],
   "scripts": {
     "bundle": "tsdown",
     "watch": "tsdown --watch",
-    "test": "node scripts/smoke.mjs && node --experimental-strip-types scripts/bridge-smoke.mjs && node --experimental-strip-types scripts/desktop-smoke.mjs && node --experimental-strip-types scripts/sync-smoke.mjs && node scripts/notification-smoke.mjs && node scripts/attachment-smoke.mjs && node --experimental-strip-types scripts/feed-smoke.mjs && node --experimental-strip-types scripts/regression-smoke.mjs",
+    "test": "node scripts/smoke.mjs && node --experimental-strip-types scripts/bridge-smoke.mjs && node --experimental-strip-types scripts/desktop-smoke.mjs && node --experimental-strip-types scripts/sync-smoke.mjs && node scripts/notification-smoke.mjs && node scripts/window-memory-smoke.mjs && node scripts/attachment-smoke.mjs && node --experimental-strip-types scripts/feed-smoke.mjs && node --experimental-strip-types scripts/regression-smoke.mjs",
     "check": "npm run bundle && npm test",
     "prepack": "npm run bundle"
   },

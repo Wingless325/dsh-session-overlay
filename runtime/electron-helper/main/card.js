@@ -39,6 +39,8 @@ function createCardWindows(onVisibilityStatus) {
   let locatingWindow = false;
   let saveTimer;
   let expanded = false;
+  // 用户最后一次主动选择/调整的形态；仅在 rememberSize 开启时生效。
+  let preferExpanded = false;
   let listOpen = false;
   let compactPosition;
   let expandedBounds;
@@ -52,7 +54,7 @@ function createCardWindows(onVisibilityStatus) {
   let dragging;
   let fullscreen = false;
   let fullscreenDisplays = [];
-  let displaySettings = { mode: 'background', pauseUntil: null, displayId: null, privacy: false };
+  let displaySettings = { mode: 'background', pauseUntil: null, displayId: null, privacy: false, rememberSize: true };
   let activity = { running: false, pending: false };
 
   function readLayout() {
@@ -75,6 +77,7 @@ function createCardWindows(onVisibilityStatus) {
       if (hasSize(layout?.compact)) compactSize = { width: layout.compact.width, height: layout.compact.height };
       if (hasSize(layout?.sizes?.compact)) compactSize = { ...layout.sizes.compact };
       if (hasSize(layout?.sizes?.expanded)) expandedSize = { ...layout.sizes.expanded };
+      preferExpanded = layout?.preferExpanded === true;
       // 旧版只记一份尺寸：把它归给展开形态，进度条形态回到默认尺寸。
       if (!expandedBounds && !layout?.sizes && hasSize(layout?.lastSize)) expandedSize = { ...layout.lastSize };
       if (!compactPosition && hasBounds(layout)) {
@@ -140,6 +143,7 @@ function createCardWindows(onVisibilityStatus) {
       if (expanded) {
         expandedBounds = bounds;
         if (!positionOnly) expandedSize = { width: bounds.width, height: bounds.height };
+        if (userChanged && !positionOnly) preferExpanded = true;
       } else {
         compactPosition = bounds;
         if (!positionOnly) compactSize = { width: bounds.width, height: bounds.height };
@@ -149,6 +153,7 @@ function createCardWindows(onVisibilityStatus) {
       compact: compactPosition,
       expanded: expandedBounds,
       sizes: { compact: compactSize, expanded: expandedSize },
+      preferExpanded,
     });
     if (savedState === layout) return;
     try {
@@ -203,13 +208,16 @@ function createCardWindows(onVisibilityStatus) {
     return listOpen;
   }
 
-  function setExpanded(next) {
+  function setExpanded(next, rememberPreference = false) {
     if (!win || win.isDestroyed() || expanded === next) return expanded;
     finishGestures();
     if (listOpen) setProgressList(false);
     saveBounds();
     const current = win.getBounds();
     expanded = next;
+    // 展开后记住“上次是展开形态”；只有手动收起（rememberPreference）才改回收缩形态。
+    if (expanded) preferExpanded = true;
+    else if (rememberPreference) preferExpanded = false;
     const desired = expanded
       ? {
           ...(expandedBounds ?? {
@@ -292,13 +300,16 @@ function createCardWindows(onVisibilityStatus) {
   function create() {
     ready = false;
     lastVisibility = undefined;
-    const remembered = compactPosition && {
-      ...compactPosition,
-      width: compactSize.width,
-      height: compactSize.height,
-    };
+    const restoreExpanded = displaySettings.rememberSize && preferExpanded;
+    const remembered = restoreExpanded && expandedBounds
+      ? { ...expandedBounds, width: expandedSize.width, height: expandedSize.height }
+      : compactPosition && {
+          ...compactPosition,
+          width: compactSize.width,
+          height: compactSize.height,
+        };
     const area = currentDisplay().workArea;
-    expanded = false;
+    expanded = restoreExpanded;
     listOpen = false;
     const bounds = clampToWorkArea(
       remembered ?? {
@@ -308,13 +319,13 @@ function createCardWindows(onVisibilityStatus) {
         height: COMPACT_HEIGHT,
       },
       area,
-      COMPACT_MIN_WIDTH,
-      COMPACT_MIN_HEIGHT,
+      expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH,
+      expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT,
     );
     win = new BrowserWindow({
       ...bounds,
-      minWidth: Math.min(COMPACT_MIN_WIDTH, area.width),
-      minHeight: Math.min(COMPACT_MIN_HEIGHT, area.height),
+      minWidth: Math.min(expanded ? MIN_WIDTH : COMPACT_MIN_WIDTH, area.width),
+      minHeight: Math.min(expanded ? MIN_HEIGHT : COMPACT_MIN_HEIGHT, area.height),
       frame: false,
       backgroundColor: '#15191f',
       // 允许用户拖动边框调整大小；尺寸会按形态分别记住。
@@ -527,7 +538,8 @@ function createCardWindows(onVisibilityStatus) {
       minimizeCycle += 1;
       if (win && !win.isDestroyed() && !locatingWindow) {
         if (listOpen) setProgressList(false);
-        setExpanded(false);
+        // 开启“记住拉取窗口大小”后沿用上次形态；关闭时保持原有的自动收缩。
+        if (!displaySettings.rememberSize) setExpanded(false);
       }
     }
     updateVisibility();
@@ -554,6 +566,10 @@ function createCardWindows(onVisibilityStatus) {
   function toggleVisibility() {
     if (blocksFullscreen()) return;
     visibilityOverride = !wantsVisibility();
+    if (visibilityOverride && displaySettings.rememberSize && preferExpanded && !expanded) {
+      setExpanded(true);
+      return;
+    }
     updateVisibility();
   }
 

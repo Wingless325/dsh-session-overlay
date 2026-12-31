@@ -204,7 +204,7 @@ app.whenReady().then(() => {
   handle('dsh-card:session-mutes', () => sessionMutes.list());
   handle('dsh-card:session-mute', (sessionId, muted) => sessionMutes.change(sessionId, muted));
   handle('dsh-card:progress-list', (open) => card.setProgressList(open === true));
-  handle('dsh-card:expand', (expanded) => card.setExpanded(expanded === true));
+  handle('dsh-card:expand', (expanded) => card.setExpanded(expanded === true, true));
   handle('dsh-card:read-outcome', (body) => request('card-read-outcome', undefined, body));
   handle('dsh-card:new-session', (sessionId) => request('card-new-session', undefined, { sessionId }));
   handle('dsh-card:image', (query) => request('card-image', query));

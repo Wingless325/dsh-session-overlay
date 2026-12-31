@@ -36,8 +36,8 @@ export function isNotificationMode(value: unknown): value is NotificationMode {
   return notificationModes.some((mode) => mode === value);
 }
 
-export type DisplaySettings = { mode: DisplayMode; pauseUntil: number | null; displayId: string | null; privacy: boolean; notificationMode: NotificationMode };
-export type DisplayChange = { mode: DisplayMode } | { paused: boolean } | { displayId: string | null } | { privacy: boolean } | { notificationMode: NotificationMode };
+export type DisplaySettings = { mode: DisplayMode; pauseUntil: number | null; displayId: string | null; privacy: boolean; notificationMode: NotificationMode; rememberSize: boolean };
+export type DisplayChange = { mode: DisplayMode } | { paused: boolean } | { displayId: string | null } | { privacy: boolean } | { notificationMode: NotificationMode } | { rememberSize: boolean };
 const overlayVisibilityValues = ['visible', 'paused', 'fullscreen', 'desktop-active', 'dismissed', 'waiting-running', 'waiting-pending'] as const;
 export type OverlayVisibility = (typeof overlayVisibilityValues)[number];
 

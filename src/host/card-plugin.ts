@@ -14,6 +14,9 @@ import { toBridgeResponse } from './plugin/desktop/bridge-response.ts';
 import { handleCardRoutes, readSessionPage } from './routes/card.ts';
 import { createFileLogger } from './log-file.ts';
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import type { HostContext } from './plugin/context.ts';
 import type { CardModels } from './routes/card-model.ts';
 
@@ -24,6 +27,28 @@ export function apply(ctx: HostContext): void {
   if (!isWindowsDesktopHost()) return;
   const log = createFileLogger({ file: join(dshHomeDir(), 'dsh-session-overlay', 'card.log'), base: ctx.logger });
   log.info('[DSH 会话浮窗] 插件已加载（dsh 0.3 / Node ' + process.versions.node + '）');
+  // DSH 主窗口大小/位置记忆：宿主插件运行在 Electron 的 Node 子进程里，拿不到 BrowserWindow；
+  // 因此用独立的 Win32 helper 在进程外观察窗口并持久化。DSH 启动时由这里拉起，helper 按
+  // 宿主父进程 PID 找到主窗口，在它首次出现时恢复上次的普通大小/位置（含最大化状态）。
+  if (process.platform === 'win32') {
+    const memoryHelper = fileURLToPath(new URL('../runtime/window-memory/dsh-window-memory.exe', import.meta.url));
+    if (existsSync(memoryHelper)) {
+      try {
+        const watcher = spawn(memoryHelper, ['--parent', String(process.ppid)], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        watcher.on('error', (error) => log.warn('[DSH 主窗口记忆] helper 启动失败：' + String(error)));
+        watcher.unref();
+        log.info('[DSH 主窗口记忆] helper 已启动');
+      } catch (error: unknown) {
+        log.warn('[DSH 主窗口记忆] helper 启动失败：' + String(error));
+      }
+    } else {
+      log.warn('[DSH 主窗口记忆] 未找到 helper：' + memoryHelper);
+    }
+  }
   const cardFeed = createCardFeed({
     ctx,
     log,

@@ -32,6 +32,7 @@ function displayChange(raw: unknown): DisplayChange | undefined {
   if (typeof value.privacy === 'boolean') return { privacy: value.privacy };
   if (isNotificationMode(value.notificationMode)) return { notificationMode: value.notificationMode };
   if (typeof value.followNotifications === 'boolean') return { notificationMode: value.followNotifications ? 'followed' : 'off' };
+  if (typeof value.rememberSize === 'boolean') return { rememberSize: value.rememberSize };
 }
 
 export function createCardShortcut(ctx: HostContext) {
@@ -127,6 +128,7 @@ export function createCardShortcut(ctx: HostContext) {
           displayId: isDisplayId(display?.displayId) ? display.displayId : null,
           privacy: display?.privacy === true,
           notificationMode: isNotificationMode(display?.notificationMode) ? display.notificationMode : display?.followNotifications === true ? 'followed' : 'off',
+          rememberSize: display?.rememberSize !== false,
         },
         displays: monitors.slice(0, 24).flatMap((monitor: { id?: unknown; label?: unknown; primary?: unknown } | null) =>
           monitor && isDisplayId(monitor.id) && typeof monitor.label === 'string'
