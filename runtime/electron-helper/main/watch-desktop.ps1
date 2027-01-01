@@ -41,6 +41,31 @@ public static class DshWindowState {
 
   public struct ScreenPoint { public int x; public int y; }
 
+  // DSH_OVERLAY_REMOTE_CONTROL_PATCH
+  // Remote-control tools (for example the Sunlogin / AweSun privacy screen) cover the
+  // whole monitor without meaning that the user is watching something fullscreen.
+  // Ignoring them stops them from locking the session overlay into its hidden state.
+  private static readonly HashSet<string> RemoteControlProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+    "AweSun", "SunloginClient", "ToDesk", "AnyDesk", "TeamViewer", "RustDesk", "oray"
+  };
+  private static readonly Dictionary<uint, bool> RemoteControlPidCache = new Dictionary<uint, bool>();
+
+  public static bool IsRemoteControlProcess(uint pid) {
+    if (pid == 0) return false;
+    bool cached;
+    if (RemoteControlPidCache.TryGetValue(pid, out cached)) return cached;
+    bool result = false;
+    try {
+      using (var process = System.Diagnostics.Process.GetProcessById((int)pid)) {
+        result = RemoteControlProcesses.Contains(process.ProcessName);
+      }
+    } catch {
+      result = false;
+    }
+    if (RemoteControlPidCache.Count > 512) RemoteControlPidCache.Clear();
+    RemoteControlPidCache[pid] = result;
+    return result;
+  }
   private static bool Covers(RECT window, RECT area) {
     return window.Left <= area.Left && window.Top <= area.Top && window.Right >= area.Right && window.Bottom >= area.Bottom;
   }
@@ -64,6 +89,8 @@ public static class DshWindowState {
       if (GetClassName(window, name, name.Capacity) == 0) return true;
       var cls = name.ToString();
       if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" || cls == "Progman" || cls == "WorkerW") return true;
+      // DSH_OVERLAY_REMOTE_CONTROL_PATCH
+      if (cls == "OrayPrivacyWnd" || IsRemoteControlProcess(pid)) return true;
       int cloaked;
       if (DwmGetWindowAttribute(window, 14, out cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
       RECT bounds;
